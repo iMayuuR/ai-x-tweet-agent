@@ -2,6 +2,7 @@
 // Rule of thumb: a tweet that fits on X is never rewritten.
 
 export const X_MAX_TWEET_LENGTH = 280;
+export const THREADS_MAX_LENGTH = 500;
 const X_URL_LENGTH = 23;
 
 const URL_GLOBAL_RE = /(?:https?:\/\/|www\.)\S+/gi;
@@ -62,6 +63,22 @@ export function getXWeightedLength(text) {
     }
 
     return total;
+}
+
+/** Length as Threads counts it: links count in full, and an emoji counts as its UTF-8 bytes. */
+export function getThreadsLength(text) {
+    if (typeof text !== "string") return 0;
+    let total = 0;
+    for (const { segment } of graphemes.segment(text)) {
+        const isEmoji = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u.test(segment);
+        total += isEmoji ? new TextEncoder().encode(segment).length : [...segment].length;
+    }
+    return total;
+}
+
+/** X's composer was reported to add an extra line to a prefilled post with blank lines, so send none. */
+export function removeBlankLines(text) {
+    return (typeof text === "string" ? text : "").trim().replace(/[^\S\n]*\r?\n\s*/g, "\n");
 }
 
 /** Shortens at a word boundary and marks the cut with an ellipsis. */

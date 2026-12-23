@@ -1,13 +1,19 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
-import { getXWeightedLength, X_MAX_TWEET_LENGTH } from "@/lib/tweetText";
+import { useState } from "react";
+import {
+    getThreadsLength,
+    getXWeightedLength,
+    removeBlankLines,
+    THREADS_MAX_LENGTH,
+    X_MAX_TWEET_LENGTH,
+} from "@/lib/tweetText";
 
 const PLATFORMS = {
     x: {
         name: 'X',
         icon: (props) => (
-            <svg {...props} viewBox="0 0 24 24" fill="currentColor" className="text-current">
+            <svg {...props} viewBox="0 0 24 24" fill="currentColor">
                 <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
             </svg>
         ),
@@ -21,7 +27,7 @@ const PLATFORMS = {
     instagram: {
         name: 'Instagram',
         icon: (props) => (
-            <svg {...props} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-current">
+            <svg {...props} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect>
                 <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path>
                 <line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line>
@@ -46,12 +52,12 @@ const PLATFORMS = {
         textClass: 'text-white',
         borderClass: 'border-white',
         hoverClass: 'hover:bg-white/10',
-        label: 'Open Threads',
+        label: 'Post to Threads',
     },
     copy: {
         name: 'Copy',
         icon: (props) => (
-            <svg {...props} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" className="text-current">
+            <svg {...props} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
             </svg>
         ),
@@ -64,6 +70,12 @@ const PLATFORMS = {
     },
 };
 
+// Each platform has its own post, limit and way of counting.
+const VERSIONS = {
+    x: { limit: X_MAX_TWEET_LENGTH, measure: getXWeightedLength },
+    threads: { limit: THREADS_MAX_LENGTH, measure: getThreadsLength },
+};
+
 export default function TweetCard({
     tweet,
     index,
@@ -74,30 +86,22 @@ export default function TweetCard({
     onPostToPlatform,
     postedTo = [],
     onCopy,
-    copyText,
 }) {
     const [copied, setCopied] = useState(false);
     const [postingToPlatform, setPostingToPlatform] = useState(null);
     const [failedImage, setFailedImage] = useState(null);
-    const [showPlatformMenu, setShowPlatformMenu] = useState(false);
-    const platformMenuRef = useRef(null);
+    const [version, setVersion] = useState("x");
 
-    const tweetText = typeof tweet === "string" ? tweet : tweet.text;
+    const xText = removeBlankLines(typeof tweet === "string" ? tweet : tweet.text);
+    // Older batches, and drafts that failed the checks, have no Threads post of their own.
+    const threadsText = (typeof tweet === "object" && tweet.threadsText) || null;
+    const postText = version === "threads" ? threadsText || xText : xText;
     const sourceAge = typeof tweet === "object" ? tweet.sourceAge : "";
     const imageUrl = typeof tweet === "object" ? tweet.imageUrl : null;
 
-    function coreCharCount(text) {
-        const value = typeof text === "string" ? text : "";
-        const withoutPrefix = value.replace(/^[A-Z][A-Z0-9]{2,16}:\s*/i, "");
-        const withoutTags = withoutPrefix.replace(/#[a-z0-9_]+/gi, " ");
-        const withoutEmoji = withoutTags.replace(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF]/gu, "");
-        return withoutEmoji.replace(/\s+/g, " ").trim().length;
-    }
-
-    const rawCharCount = tweetText.length;
-    const effectiveCharCount = coreCharCount(tweetText);
-    const xCharCount = getXWeightedLength(tweetText);
-    const isWarning = xCharCount > X_MAX_TWEET_LENGTH;
+    const { limit, measure } = VERSIONS[version];
+    const charCount = measure(postText);
+    const isWarning = charCount > limit;
 
     function freshnessHoursLabel(value) {
         if (!value || typeof value !== "string") return "1h";
@@ -127,25 +131,20 @@ export default function TweetCard({
 
     const handleCopy = async () => {
         try {
-            const textToCopy = copyText || tweetText;
-            await navigator.clipboard.writeText(textToCopy);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 2000);
-            if (onCopy) onCopy(textToCopy);
+            await navigator.clipboard.writeText(postText);
         } catch (err) {
             console.error("Failed to copy:", err);
-            try {
-                const el = document.createElement("textarea");
-                el.value = textToCopy;
-                document.body.appendChild(el);
-                el.select();
-                document.execCommand("copy");
-                document.body.removeChild(el);
-                setCopied(true);
-                setTimeout(() => setCopied(false), 2000);
-                if (onCopy) onCopy(textToCopy);
-            } catch (e) { }
+            const el = document.createElement("textarea");
+            el.value = postText;
+            document.body.appendChild(el);
+            el.select();
+            const copiedByFallback = document.execCommand("copy");
+            document.body.removeChild(el);
+            if (!copiedByFallback) return;
         }
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+        if (onCopy) onCopy(postText);
     };
 
     const handlePlatformPost = async (platform) => {
@@ -154,54 +153,15 @@ export default function TweetCard({
 
         try {
             if (onPostToPlatform) {
-                await onPostToPlatform(platform, tweetText, { index, date });
+                await onPostToPlatform(platform, postText, { index, date });
             }
         } finally {
             setTimeout(() => setPostingToPlatform(null), 2000);
         }
     };
 
-    // Close platform menu on outside click
-    useEffect(() => {
-        const handleClickOutside = (event) => {
-            if (platformMenuRef.current && !platformMenuRef.current.contains(event.target)) {
-                setShowPlatformMenu(false);
-            }
-        };
-
-        if (showPlatformMenu) {
-            document.addEventListener('mousedown', handleClickOutside);
-            document.addEventListener('touchstart', handleClickOutside);
-        }
-
-        return () => {
-            document.removeEventListener('mousedown', handleClickOutside);
-            document.removeEventListener('touchstart', handleClickOutside);
-        };
-    }, [showPlatformMenu]);
-
-    // Build platform buttons to show based on availability and posted status
-    const getAvailablePlatforms = () => {
-        const platforms = [];
-        const platformsConfig = {
-            x: { ...PLATFORMS.x, method: 'web_intent' },
-            threads: { ...PLATFORMS.threads, method: 'deep_link' },
-            copy: { ...PLATFORMS.copy, method: 'copy' },
-        };
-
-        Object.entries(platformsConfig).forEach(([key, config]) => {
-            const alreadyPosted = postedTo.includes(key);
-            platforms.push({
-                key,
-                ...config,
-                alreadyPosted,
-            });
-        });
-
-        return platforms;
-    };
-
-    const availablePlatforms = getAvailablePlatforms();
+    const platform = PLATFORMS[version];
+    const alreadyPosted = postedTo.includes(version);
 
     return (
         <div
@@ -287,17 +247,39 @@ export default function TweetCard({
                             </span>
                         )}
                         <span
-                            title={`Raw: ${rawCharCount} | Core: ${effectiveCharCount}`}
+                            title={`Length as ${platform.name} counts it`}
                             className={`text-xs font-mono ${isWarning ? "text-red-400 font-bold" : "text-slate-500"}`}
                         >
-                            {xCharCount}/{X_MAX_TWEET_LENGTH}
+                            {charCount}/{limit}
                         </span>
                     </div>
                 </div>
 
+                {/* Pick which platform's post to see, copy and share */}
+                <div role="tablist" aria-label="Post version" className="flex gap-1 p-1 mb-4 bg-slate-900/50 border border-slate-700/50 rounded-lg">
+                    {Object.keys(VERSIONS).map((key) => (
+                        <button
+                            key={key}
+                            role="tab"
+                            aria-selected={version === key}
+                            onClick={() => setVersion(key)}
+                            className={`flex-1 min-h-[44px] rounded-md flex items-center justify-center gap-2 text-sm font-semibold transition-colors ${version === key
+                                ? "bg-slate-700 text-white"
+                                : "text-slate-400 hover:text-white"
+                                }`}
+                        >
+                            {PLATFORMS[key].icon({ className: "w-4 h-4" })}
+                            {PLATFORMS[key].name}
+                        </button>
+                    ))}
+                </div>
 
-                <p className="text-slate-200 text-[15px] leading-relaxed whitespace-pre-wrap font-medium flex-1">
-                    {renderTweetText(tweetText)}
+                {version === "threads" && !threadsText && (
+                    <p className="text-xs text-amber-400 mb-3">No separate Threads version for this one, so this is the X post.</p>
+                )}
+
+                <p className="text-slate-200 text-[15px] leading-relaxed whitespace-pre-wrap break-words font-medium flex-1 mb-4">
+                    {renderTweetText(postText)}
                 </p>
 
                 {/* Actions Footer */}
@@ -331,35 +313,19 @@ export default function TweetCard({
                             <span className="text-xs font-medium hidden sm:inline">{copied ? 'Copied!' : 'Copy'}</span>
                         </button>
 
-                        {/* Platform post buttons */}
-                        {availablePlatforms.filter(p => p.key !== 'copy').map(platform => (
-                            <button
-                                key={platform.key}
-                                onClick={() => handlePlatformPost(platform.key)}
-                                disabled={postingToPlatform !== null || isTweeted}
-                                className={`p-2.5 rounded-lg transition-all duration-200 flex items-center gap-1 min-h-[44px] min-w-[44px] justify-center ${platform.alreadyPosted
-                                    ? 'bg-green-500/10 text-green-400 border border-green-500/30'
-                                    : postingToPlatform === platform.key
-                                        ? 'bg-blue-500/20 text-blue-400'
-                                        : `${platform.hoverClass} ${platform.textClass} border ${platform.borderClass}`
-                                    }`}
-                                title={`${platform.label}${platform.alreadyPosted ? ' (posted)' : ''}`}
-                            >
-                                {postingToPlatform === platform.key ? (
-                                    <svg className="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24">
-                                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                                    </svg>
-                                ) : platform.alreadyPosted ? (
-                                    <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
-                                        <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" />
-                                    </svg>
-                                ) : (
-                                    platform.icon({ className: 'w-5 h-5' })
-                                )}
-                                <span className="text-xs font-medium hidden sm:inline">{platform.alreadyPosted ? 'Posted' : platform.name}</span>
-                            </button>
-                        ))}
+                        {/* Post the version on screen */}
+                        <button
+                            onClick={() => handlePlatformPost(version)}
+                            disabled={postingToPlatform !== null}
+                            className={`p-2.5 rounded-lg transition-all duration-200 flex items-center gap-1.5 min-h-[44px] justify-center ${alreadyPosted
+                                ? "bg-green-500/10 text-green-400 border border-green-500/30"
+                                : `${platform.hoverClass} ${platform.textClass} border ${platform.borderClass}`
+                                } disabled:opacity-50`}
+                            title={`${platform.label}${alreadyPosted ? " (posted)" : ""}`}
+                        >
+                            {platform.icon({ className: "w-5 h-5" })}
+                            <span className="text-xs font-medium">{alreadyPosted ? "Post again" : "Post"}</span>
+                        </button>
                     </div>
 
                     {/* Mark as done button */}

@@ -42,11 +42,11 @@ FastRouter's free models need a paid credit balance above $1 and allow 10 reques
 ### How posts are made
 
 1. **Curator** picks the stories most likely to be shared from the live news and repo feeds.
-2. The app opens each story's page for its facts and image, and drops dead links.
-3. **Writer** drafts one post per story from those facts.
+2. The app opens each story's page, and the README of a GitHub repo, for its facts and image, and drops dead links.
+3. **Writer** drafts two posts per story from those facts: a compact one with hashtags for X (280 characters) and a longer, story-style one for Threads (500 characters).
 4. **Editor** compares each draft with the facts and fixes or rejects it.
 
-The app adds the link, image and account tag from the story itself, so a model cannot invent them. Posts that are too long or contain numbers missing from the source are dropped, so a batch can have fewer than 10.
+The app adds the link, image and account tag from the story itself, so a model cannot invent them. Posts that are too long or contain numbers missing from the source are dropped, so a batch can have fewer than 10. So are posts that claim you tested or used something.
 
 Each agent can use its own model with `LLM_CURATOR`, `LLM_WRITER` and `LLM_EDITOR`, written as `provider` or `provider:model`:
 
@@ -73,7 +73,7 @@ npm run dev
 
 ## Features
 
-- ✨ Generate 10 daily AI tool tweets using Gemini, FastRouter, or any OpenAI-compatible model
+- ✨ Generate daily AI posts, with separate X and Threads versions, using Gemini, FastRouter, or any OpenAI-compatible model
 - 🤖 Smart handle fallback for robust text
 - 🐦 Share to X/Twitter (opens composer with pre-filled text)
 - 🧵 Share to Threads (deep link)
@@ -88,7 +88,7 @@ npm run dev
 | Platform | Method | Requirements |
 |----------|--------|--------------|
 | X/Twitter | Web Intent | Any browser |
-| Threads | Deep Link | Threads app installed |
+| Threads | Web Intent | Any browser |
 | Copy | Clipboard | None |
 
 ## API Endpoints

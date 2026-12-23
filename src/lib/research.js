@@ -5,6 +5,7 @@
 
 const PAGE_TIMEOUT_MS = 5000;
 const MAX_HTML_LENGTH = 300000;
+const MAX_DETAILS_LENGTH = 900;
 const DEAD_STATUSES = new Set([404, 410]);
 
 // On these sites twitter:site is the platform, not the author or the project.
@@ -62,11 +63,60 @@ function readHandle(meta) {
     return handle && !PLATFORM_HANDLES.has(handle.toLowerCase()) ? handle : null;
 }
 
+function cutAtWord(text) {
+    return text.length <= MAX_DETAILS_LENGTH ? text : text.slice(0, MAX_DETAILS_LENGTH).replace(/\s+\S*$/, "");
+}
+
+/** The prose of a README: no code, badges, images, link targets or HTML. */
+export function readmeToText(markdown) {
+    const text = markdown
+        .replace(/<!--[\s\S]*?-->/g, "")
+        .replace(/^(```|~~~)[\s\S]*?^\1.*$/gm, "")
+        .replace(/!\[[^\]]*\](\([^)]*\)|\[[^\]]*\])/g, "")
+        .replace(/\[([^\]]*)\](\([^)]*\)|\[[^\]]*\])/g, "$1")
+        .replace(/<[^>]+>/g, "")
+        .replace(/[*`]+/g, "");
+    const lines = decodeEntities(text)
+        .split("\n")
+        .map((line) => line.replace(/^[\s>#|-]+/, "").replace(/\s+/g, " ").trim())
+        .filter((line) => line.split(" ").length >= 4);
+    return cutAtWord(lines.join("\n"));
+}
+
+/** The first real paragraphs of an article. */
+export function articleToText(html) {
+    const body = html.replace(/<(script|style|nav|header|footer|aside)\b[\s\S]*?<\/\1>/gi, "");
+    const paragraphs = [...body.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)]
+        .map(([, inner]) => decodeEntities(inner.replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim())
+        .filter((text) => text.length >= 80);
+    return cutAtWord(paragraphs.join("\n"));
+}
+
+/** A repo's page only has a one-line summary, so read its README for the rest. */
+async function fetchReadme(url, timeoutMs) {
+    const [, owner, repo] = url.match(/^https?:\/\/(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+)\/?(?:[?#].*)?$/i) || [];
+    if (!repo) return "";
+    try {
+        const response = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/HEAD/README.md`, {
+            signal: AbortSignal.timeout(timeoutMs),
+            cache: "no-store",
+        });
+        return response.ok ? readmeToText((await response.text()).slice(0, MAX_HTML_LENGTH)) : "";
+    } catch {
+        return "";
+    }
+}
+
 /** Returns page details, or null when the link is dead or not a public page. */
 export async function researchStory(url, timeoutMs = PAGE_TIMEOUT_MS) {
     if (!isPublicUrl(url)) return null;
 
-    const nothing = { description: "", imageUrl: null, handle: null };
+    const [page, readme] = await Promise.all([fetchPage(url, timeoutMs), fetchReadme(url, timeoutMs)]);
+    return page && { ...page, details: readme || page.details };
+}
+
+async function fetchPage(url, timeoutMs) {
+    const nothing = { description: "", details: "", imageUrl: null, handle: null };
     try {
         const response = await fetch(url, {
             headers: { "User-Agent": "Mozilla/5.0 (compatible; TweetAgent/1.0)", Accept: "text/html" },
@@ -77,9 +127,12 @@ export async function researchStory(url, timeoutMs = PAGE_TIMEOUT_MS) {
         // Many sites block bots but work for people, so keep the story.
         if (!response.ok || !response.headers.get("content-type")?.includes("html")) return nothing;
 
-        const meta = readMetaTags((await response.text()).slice(0, MAX_HTML_LENGTH));
+        const html = (await response.text()).slice(0, MAX_HTML_LENGTH);
+        const meta = readMetaTags(html);
         return {
             description: (meta["og:description"] || meta.description || "").slice(0, 600),
+            // GitHub's own page text is menus and buttons, so only its README counts.
+            details: /^https?:\/\/(www\.)?github\.com\//i.test(url) ? "" : articleToText(html),
             imageUrl: readImage(meta, response.url || url),
             handle: readHandle(meta),
         };
