@@ -66,6 +66,7 @@ function describeStory(story) {
         stars: story.stars,
         perDay: story.heat ? Math.round(story.heat) : undefined,
         coverage: story.coverage > 1 ? story.coverage : undefined,
+        note: story.note,
         description: story.description || undefined,
     });
 }
@@ -77,6 +78,7 @@ async function curate(stories, recentTweets, timeoutMs) {
         "",
         "Prefer: big model or product launches, open-source repos that are taking off, open-source answers to a new",
         "paid product, surprising results, and free tools people can try now. High stars, perDay or coverage (sources reporting it) is strong evidence.",
+        "A note means the story is taking off right now, so prefer those.",
         "Avoid: tutorials, opinion pieces, personal questions, minor updates, old well-known tools with nothing new,",
         "and two stories about the same thing. Mix repos, launches and news. Pick fewer if the rest are weak.",
         "",
@@ -97,6 +99,7 @@ const WRITING_RULES = [
     "- Line 1 is a hook about the most surprising fact. Then a blank line, then 1 or 2 short lines on what it does and why it matters.",
     `- At most ${WRITER_TEXT_LIMIT} characters, in complete sentences. Simple, confident English, like a developer telling friends.`,
     "- Use only facts from the story. Never invent numbers, features, quotes, prices, or that you tried it.",
+    "- If the note says a repo is an open-source alternative to a product, make that the hook.",
     "- Name the product or repo. Vary the hooks. At most 1 emoji.",
     "- No links, @handles or hashtags in the text. The app adds the link.",
     "- No clichés such as 'game changer', 'JUST LAUNCHED' or 'Thoughts?'. A question is fine only if it is specific.",
@@ -164,7 +167,7 @@ function normalizeNumber(value) {
 
 /** Numbers of two digits or more that the story never mentions. */
 function findInventedNumbers(text, story) {
-    const facts = `${story.title} ${story.description} ${story.stars ?? ""} ${story.heat ? Math.round(story.heat) : ""}`;
+    const facts = `${story.title} ${story.description} ${story.note ?? ""} ${story.stars ?? ""} ${story.heat ? Math.round(story.heat) : ""}`;
     const numbers = (value) => (value.match(/\d[\d,]*(?:\.\d+)?/g) || []).map((n) => normalizeNumber(n.replace(/,$/, "")));
     const known = new Set(numbers(facts));
     if (story.stars >= 1000) {
@@ -238,9 +241,12 @@ async function loadStories(recentTweets) {
             stars: signal.stars,
             heat: signal.heat,
             coverage: signal.coverage,
+            note: signal.note,
             description: signal.description || "",
         }));
-    if (!stories.length) throw new Error("No new AI stories found right now. Try again later.");
+    if (!stories.length) {
+        throw Object.assign(new Error("No new AI news found in the last 48 hours. Please try again later."), { status: 503 });
+    }
     return stories;
 }
 
