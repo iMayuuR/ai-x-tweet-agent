@@ -1,5 +1,5 @@
 import { getLastDaysTweets, getRecentRunTweets } from "./cache";
-import { assertLLMConfigured, generateText } from "./llm";
+import { askModel, assertLLMConfigured } from "./llm";
 import { getTrendingNews } from "./news";
 import { researchStory } from "./research";
 import { X_MAX_TWEET_LENGTH, getXWeightedLength } from "./tweetText.js";
@@ -20,7 +20,7 @@ const WRITER_TEXT_LIMIT = 200;
 const TOTAL_BUDGET_MS = 54000;
 const CURATOR_TIMEOUT_MS = 12000;
 const EDITOR_RESERVE_MS = 12000;
-const MIN_CALL_MS = 4000;
+const MIN_WRITER_MS = 10000;
 
 const URL_RE = /https?:\/\/\S+|www\.\S+/gi;
 
@@ -38,18 +38,22 @@ function parseJson(text) {
     }
 }
 
-async function askAgent(agent, prompt, timeoutMs) {
-    if (timeoutMs < MIN_CALL_MS) throw new Error(`Not enough time left for the ${agent}`);
-    const { text, provider, model } = await generateText({ prompt, agent, timeoutMs });
-    console.log(`[agents] ${agent} answered with ${provider} (${model})`);
-    return parseJson(text);
+/** Ask for an object of lists. An answer without them counts as broken, so the next model is asked. */
+function askAgent(agent, prompt, keys, timeoutMs) {
+    const parse = (text) => {
+        const answer = parseJson(text);
+        const missing = keys.filter((key) => !Array.isArray(answer?.[key]));
+        if (missing.length) throw new Error(`The answer has no ${missing.join(" or ")}`);
+        return answer;
+    };
+    return askModel({ prompt, agent, parse, timeoutMs });
 }
 
 /** Items of a model's answer that point at a known story, without repeats. */
 function matchStories(items, stories) {
     const byId = new Map(stories.map((story) => [story.id, story]));
     const seen = new Set();
-    return (Array.isArray(items) ? items : []).flatMap((item) => {
+    return items.flatMap((item) => {
         const id = Number(typeof item === "object" ? item?.id : item);
         if (!byId.has(id) || seen.has(id)) return [];
         seen.add(id);
@@ -91,15 +95,18 @@ async function curate(stories, recentTweets, timeoutMs) {
         'Return only JSON: {"picks":[{"id":1}]}',
     ].join("\n");
 
-    const answer = await askAgent("curator", prompt, timeoutMs);
-    return matchStories(answer?.picks, stories).map(({ story }) => story);
+    const { picks } = await askAgent("curator", prompt, ["picks"], timeoutMs);
+    return matchStories(picks, stories).map(({ story }) => story);
 }
 
 const WRITING_RULES = [
-    "- Line 1 is a hook about the most surprising fact. Then a blank line, then 1 or 2 short lines on what it does and why it matters.",
+    "- Line 1 is the hook. Then a blank line, then 1 or 2 short lines on what it does and why it matters.",
     `- At most ${WRITER_TEXT_LIMIT} characters, in complete sentences. Simple, confident English, like a developer telling friends.`,
+    "- If a story has no description, say only what its title says. Do not guess how it works.",
+    "- Line 1 must make people stop scrolling: a contrast, a surprising number, or what this changes for them.",
     "- Use only facts from the story. Never invent numbers, features, quotes, prices, or that you tried it.",
     "- If the note says a repo is an open-source alternative to a product, make that the hook.",
+    "- Keep the exact meaning. If a page dropped a promise, that does not prove the opposite.",
     "- Name the product or repo. Vary the hooks. At most 1 emoji.",
     "- No links, @handles or hashtags in the text. The app adds the link.",
     "- No clichés such as 'game changer', 'JUST LAUNCHED' or 'Thoughts?'. A question is fine only if it is specific.",
@@ -123,16 +130,18 @@ async function write(stories, timeoutMs) {
         POSTS_FORMAT,
     ].join("\n");
 
-    const answer = await askAgent("writer", prompt, timeoutMs);
-    return matchStories(answer?.posts, stories).map(({ item, story }) => buildDraft(item, story));
+    const { posts } = await askAgent("writer", prompt, ["posts"], timeoutMs);
+    return matchStories(posts, stories).map(({ item, story }) => buildDraft(item, story));
 }
 
 async function edit(drafts, timeoutMs) {
     const stories = drafts.map((draft) => draft.story);
     const prompt = [
         "You are the editor of a popular X account about AI. Compare each draft with its story.",
-        "Fix every claim the story does not support, every listed problem, and weak or repeated hooks.",
-        "Leave good drafts as they are. Leave a draft out of your answer if its story is too thin to be worth posting.",
+        "- fixes: rewrite only drafts with a claim the story does not support or with a listed problem.",
+        "  Change as little as possible and keep the hook. Do not restyle drafts that are already correct.",
+        "- rejects: ids of drafts whose story is a joke, unclear, or too thin to interest anyone.",
+        "Most drafts need neither, so both lists can be empty.",
         "",
         "RULES:",
         WRITING_RULES,
@@ -146,18 +155,29 @@ async function edit(drafts, timeoutMs) {
             "",
         ].filter(Boolean).join("\n")),
         "",
-        POSTS_FORMAT,
+        'Return only JSON: {"fixes":[{"id":1,"text":"...","hashtags":["OpenSource"]}],"rejects":[2]}',
     ].join("\n");
 
-    const answer = await askAgent("editor", prompt, timeoutMs);
-    if (!Array.isArray(answer?.posts)) throw new Error("The editor did not return posts");
-    return matchStories(answer.posts, stories).map(({ item, story }) => buildDraft(item, story));
+    const { fixes, rejects } = await askAgent("editor", prompt, ["fixes", "rejects"], timeoutMs);
+    const fixed = new Map(matchStories(fixes, stories).map(({ item, story }) => [story.id, buildDraft(item, story)]));
+    const rejected = new Set(matchStories(rejects, stories).map(({ story }) => story.id));
+    console.log(`[agents] editor fixed ${fixed.size} and rejected ${rejected.size} of ${drafts.length} drafts`);
+    return drafts
+        .filter((draft) => !rejected.has(draft.story.id))
+        .map((draft) => fixed.get(draft.story.id) || draft);
 }
 
-function cleanHashtags(hashtags) {
+/** Calling a closed product open source would be a false claim, so check that tag against the story. */
+function isOpenSource(story) {
+    return /\/\/(www\.)?(github|gitlab)\.com\//i.test(story.url)
+        || /open[\s-]?(source|weight)/i.test(`${story.title} ${story.description} ${story.note ?? ""}`);
+}
+
+function cleanHashtags(hashtags, story) {
     const tags = (Array.isArray(hashtags) ? hashtags : [])
         .map((tag) => String(tag).replace(/[^\p{L}\p{N}_]/gu, ""))
-        .filter((tag) => /\p{L}/u.test(tag) && tag.length <= 30);
+        .filter((tag) => /\p{L}/u.test(tag) && tag.length <= 30)
+        .filter((tag) => !/^open_?source/i.test(tag) || isOpenSource(story));
     return [...new Map(tags.map((tag) => [tag.toLowerCase(), tag])).values()].slice(0, MAX_HASHTAGS);
 }
 
@@ -203,7 +223,7 @@ export function buildDraft(item, story) {
         .replace(/ ?\n ?/g, "\n")
         .replace(/\n{3,}/g, "\n\n")
         .trim();
-    const hashtags = cleanHashtags(item?.hashtags);
+    const hashtags = cleanHashtags(item?.hashtags, story);
     const tweet = composeTweet(text, hashtags, story);
 
     const problems = [];
@@ -234,7 +254,7 @@ async function loadStories(recentTweets) {
         .slice(0, MAX_CANDIDATES)
         .map((signal, index) => ({
             id: index + 1,
-            title: signal.title,
+            title: signal.title.replace(/^(Show|Launch) HN:\s*/i, ""),
             url: signal.url,
             source: signal.source,
             timeAgo: signal.timeAgo,
@@ -279,7 +299,7 @@ export async function generateTweets({ avoidTweets = [] } = {}) {
     if (!researched.length) throw new Error("None of the chosen stories has a working link. Try again.");
 
     // Without a writer there is nothing worth showing, so let its error reach the user.
-    const drafts = await write(researched, Math.max(timeLeft() - EDITOR_RESERVE_MS, MIN_CALL_MS));
+    const drafts = await write(researched, Math.max(timeLeft() - EDITOR_RESERVE_MS, MIN_WRITER_MS));
 
     let finals = drafts;
     try {

@@ -1,8 +1,9 @@
 /**
- * LLM providers behind one call: generateText({ prompt, agent, timeoutMs }).
+ * LLM providers behind one call: askModel({ prompt, agent, parse, timeoutMs }).
  *
  * LLM_PROVIDER picks the provider, optionally with a model: "fastrouter" or
  * "fastrouter:openai/gpt-oss-120b:free". A comma-separated list is tried in order.
+ * With no LLM_PROVIDER, FastRouter is used when its key is set, then Gemini.
  * LLM_CURATOR, LLM_WRITER and LLM_EDITOR take the same format and override it for one agent.
  */
 
@@ -12,12 +13,37 @@ const AGENT_ENVS = {
     editor: "LLM_EDITOR",
 };
 
-const DEFAULT_PROVIDER = "gemini";
+// Free models have a small daily quota each, so every agent starts with a different one and
+// moves on when it is used up, slow or gives a broken answer. The last two think for 15 to 40
+// seconds, so they are only backups. In tests, Gemma wrote the best hooks and kept to the facts.
+const FASTROUTER_SLOW_MODELS = ["nvidia/nemotron-3-super:free", "sarvam/sarvam-105b:free"];
+const FASTROUTER_FREE_MODELS = {
+    curator: [
+        "openai/gpt-oss-20b:free",
+        "openai/gpt-oss-120b:free",
+        "google/gemma4-26b:free",
+        ...FASTROUTER_SLOW_MODELS,
+    ],
+    writer: [
+        "google/gemma4-26b:free",
+        "openai/gpt-oss-120b:free",
+        "openai/gpt-oss-20b:free",
+        ...FASTROUTER_SLOW_MODELS,
+    ],
+    editor: [
+        "openai/gpt-oss-120b:free",
+        "google/gemma4-26b:free",
+        "openai/gpt-oss-20b:free",
+        ...FASTROUTER_SLOW_MODELS,
+    ],
+};
+
 const TEMPERATURE = 0.9;
 const TOP_P = 0.95;
 const MAX_OUTPUT_TOKENS = 8192;
 const GEMINI_MAX_OUTPUT_TOKENS = 16384; // Includes thinking tokens
-const DEFAULT_TIMEOUT_MS = 55000;
+const MIN_ATTEMPT_MS = 3000;
+const FIRST_ATTEMPT_SHARE = 0.6; // Of the time left, so a slow model still leaves room for a backup
 const ERROR_BODY_LIMIT = 500;
 
 // Every provider except Gemini speaks the OpenAI chat completions format.
@@ -26,7 +52,7 @@ const PROVIDERS = {
         label: "Google Gemini",
         apiKeyEnv: "GEMINI_API_KEY",
         modelEnv: "GEMINI_MODEL",
-        defaultModel: "gemini-3.8-flash",
+        defaultModels: () => ["gemini-3.8-flash"],
         baseUrl: "https://generativelanguage.googleapis.com/v1beta",
         request: requestGemini,
     },
@@ -34,15 +60,17 @@ const PROVIDERS = {
         label: "FastRouter",
         apiKeyEnv: "FASTROUTER_API_KEY",
         modelEnv: "FASTROUTER_MODEL",
-        defaultModel: "fastrouter/free", // Routes to any available free model
+        defaultModels: (agent) => FASTROUTER_FREE_MODELS[agent],
         baseUrlEnv: "FASTROUTER_BASE_URL",
         baseUrl: "https://api.fastrouter.ai/api/v1",
+        extraBody: { reasoning_effort: "low" }, // Longer thinking doesn't fit the time limit
         request: requestChatCompletion,
     },
     custom: {
         label: "Custom (OpenAI-compatible)",
         apiKeyEnv: "CUSTOM_LLM_API_KEY",
         modelEnv: "CUSTOM_LLM_MODEL",
+        defaultModels: () => [],
         baseUrlEnv: "CUSTOM_LLM_BASE_URL",
         request: requestChatCompletion,
     },
@@ -51,25 +79,30 @@ const PROVIDERS = {
 /**
  * A failure with a message that is safe to show in the UI.
  * `status` is the HTTP status our own API should answer with, not the provider's.
+ * `isAccountProblem` means the provider's other models would fail the same way.
  */
 export class LLMError extends Error {
-    constructor(message, { status = 502, cause } = {}) {
+    constructor(message, { status = 502, isAccountProblem = false, cause } = {}) {
         super(message, { cause });
         this.name = "LLMError";
         this.status = status;
+        this.isAccountProblem = isAccountProblem;
     }
 }
 
 function toHttpError({ label, apiKeyEnv, model }, status, body) {
     const cause = new Error(`${label} API error (${status}): ${body}`);
     if (status === 401 || status === 403 || /API_KEY_INVALID|API key not valid/i.test(body)) {
-        return new LLMError(`${label} rejected the API key. Check ${apiKeyEnv}.`, { cause });
+        return new LLMError(`${label} rejected the API key. Check ${apiKeyEnv}.`, { isAccountProblem: true, cause });
     }
     if (status === 402) {
-        return new LLMError(`${label} needs more credit. Its free models can need a paid balance too.`, { cause });
+        return new LLMError(`${label} needs more credit. Its free models can need a paid balance too.`, {
+            isAccountProblem: true,
+            cause,
+        });
     }
-    if (status === 404) {
-        return new LLMError(`${label} doesn't offer the model "${model}" for this key.`, { cause });
+    if (status === 404 || status === 410) {
+        return new LLMError(`${label} doesn't offer the model "${model}" any more, or not for this key.`, { cause });
     }
     if (status === 429) {
         return new LLMError(`The ${label} quota or rate limit has been reached. Try again later.`, { status: 503, cause });
@@ -84,20 +117,34 @@ function readEnv(name) {
     return (name && process.env[name]?.trim()) || "";
 }
 
-/** Ordered "provider[:model]" choices for an agent. Model ids can contain colons. */
+function splitList(value) {
+    return [...new Set(value.split(",").map((entry) => entry.trim()).filter(Boolean))];
+}
+
+function getDefaultProviders() {
+    const withKey = ["fastrouter", "gemini"].filter((name) => readEnv(PROVIDERS[name].apiKeyEnv));
+    return withKey.join(",") || "gemini";
+}
+
+/** Ordered provider and model choices for an agent. Model ids can contain colons. */
 function getChoices(agent) {
-    const setting = readEnv(AGENT_ENVS[agent]) || readEnv("LLM_PROVIDER") || DEFAULT_PROVIDER;
-    const entries = setting.split(",").map((entry) => entry.trim()).filter(Boolean);
-    return [...new Set(entries)].map((entry) => {
-        const [name, ...model] = entry.split(":");
-        return { name: name.trim().toLowerCase(), model: model.join(":").trim() };
+    const setting = readEnv(AGENT_ENVS[agent]) || readEnv("LLM_PROVIDER") || getDefaultProviders();
+    return splitList(setting).flatMap((entry) => {
+        const [first, ...rest] = entry.split(":");
+        const name = first.trim().toLowerCase();
+        const model = rest.join(":").trim();
+        if (model || !Object.hasOwn(PROVIDERS, name)) return [{ name, model }];
+
+        const { modelEnv, defaultModels } = PROVIDERS[name];
+        const chosen = splitList(readEnv(modelEnv));
+        const models = chosen.length ? chosen : defaultModels(agent);
+        return models.length ? models.map((id) => ({ name, model: id })) : [{ name, model: "" }];
     });
 }
 
-function resolveProvider({ name, model: chosenModel }) {
+function resolveProvider({ name, model }) {
     const provider = PROVIDERS[name];
     const apiKey = readEnv(provider.apiKeyEnv);
-    const model = chosenModel || readEnv(provider.modelEnv) || provider.defaultModel || "";
     const baseUrl = (readEnv(provider.baseUrlEnv) || provider.baseUrl || "").replace(/\/+$/, "");
 
     const missing = [];
@@ -105,7 +152,7 @@ function resolveProvider({ name, model: chosenModel }) {
     if (!model) missing.push(provider.modelEnv);
     if (!baseUrl) missing.push(provider.baseUrlEnv);
 
-    return { name, apiKeyEnv: provider.apiKeyEnv, label: provider.label, request: provider.request, apiKey, model, baseUrl, missing };
+    return { name, apiKeyEnv: provider.apiKeyEnv, label: provider.label, request: provider.request, extraBody: provider.extraBody, apiKey, model, baseUrl, missing };
 }
 
 /** Providers for an agent that are ready to use, in order. Throws when there are none. */
@@ -132,11 +179,11 @@ export function assertLLMConfigured() {
     Object.keys(AGENT_ENVS).forEach(getActiveProviders);
 }
 
-/** The providers of each agent for the settings screen. Never includes keys. */
+/** The models of each agent, in order, for the settings screen. Never includes keys. */
 export function getLLMStatus() {
     return Object.keys(AGENT_ENVS).map((agent) => ({
         agent,
-        providers: getChoices(agent).map((choice) => {
+        models: getChoices(agent).map((choice) => {
             if (!Object.hasOwn(PROVIDERS, choice.name)) {
                 return { label: choice.name, model: null, problem: "Unknown provider" };
             }
@@ -200,6 +247,7 @@ async function requestChatCompletion(provider, { prompt, signal }) {
             top_p: TOP_P,
             max_tokens: MAX_OUTPUT_TOKENS,
             stream: false,
+            ...provider.extraBody,
         },
     });
 
@@ -207,38 +255,56 @@ async function requestChatCompletion(provider, { prompt, signal }) {
     return data?.choices?.[0]?.message?.content?.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
 }
 
+function toLLMError(error, { label, model }, timedOut) {
+    if (error instanceof LLMError) return error;
+    if (timedOut) {
+        return new LLMError(`${label} (${model}) took too long to respond. Try again in a few minutes.`, {
+            status: 504,
+            cause: error,
+        });
+    }
+    return new LLMError(`Couldn't reach ${label}. Try again in a few minutes.`, { status: 503, cause: error });
+}
+
 /**
- * Send the prompt to the agent's providers in order and return the first answer.
- * Each provider that is left gets an equal share of the time that is left.
+ * Ask the agent's models in order and return the first answer that `parse` accepts.
+ * `parse` turns the text into a result and throws when the answer is unusable.
  */
-export async function generateText({ prompt, agent, timeoutMs = DEFAULT_TIMEOUT_MS }) {
-    const providers = getActiveProviders(agent);
+export async function askModel({ prompt, agent, parse, timeoutMs }) {
     const deadline = Date.now() + timeoutMs;
-    const errors = [];
+    const failures = [];
+    const skippedProviders = new Set();
+    const providers = getActiveProviders(agent);
 
     for (const [index, provider] of providers.entries()) {
-        const share = Math.max(0, deadline - Date.now()) / (providers.length - index);
-        const signal = AbortSignal.timeout(Math.floor(share));
+        if (skippedProviders.has(provider.name)) continue;
+        const timeLeft = deadline - Date.now();
+        if (timeLeft < MIN_ATTEMPT_MS) break;
+
+        const isLast = index === providers.length - 1;
+        const attemptMs = isLast ? timeLeft : Math.max(MIN_ATTEMPT_MS, timeLeft * FIRST_ATTEMPT_SHARE);
+        const signal = AbortSignal.timeout(Math.floor(attemptMs));
         try {
             const text = await provider.request(provider, { prompt, signal });
-            if (!text) {
-                throw new LLMError(`${provider.label} returned an empty response. Try again.`);
+            if (!text) throw new LLMError(`${provider.label} returned an empty response. Try again.`);
+
+            let result;
+            try {
+                result = parse(text);
+            } catch (error) {
+                throw new LLMError(`${provider.label} returned an answer that couldn't be read. Try again.`, { cause: error });
             }
-            return { text, provider: provider.name, model: provider.model };
+            console.log(`[LLM] ${agent}: ${provider.name} (${provider.model}) answered`);
+            return result;
         } catch (error) {
-            const failure = error instanceof LLMError
-                ? error
-                : new LLMError(
-                    signal.aborted
-                        ? `${provider.label} took too long to respond. Try again in a few minutes.`
-                        : `Couldn't reach ${provider.label}. Try again in a few minutes.`,
-                    { status: signal.aborted ? 504 : 503, cause: error }
-                );
-            console.warn(`[LLM] ${provider.name} (${provider.model}) failed: ${failure.cause?.message || failure.message}`);
-            errors.push(failure);
+            const failure = toLLMError(error, provider, signal.aborted);
+            console.warn(`[LLM] ${agent}: ${provider.name} (${provider.model}) failed: ${failure.cause?.message || failure.message}`);
+            if (failure.isAccountProblem) skippedProviders.add(provider.name);
+            failures.push(failure);
         }
     }
 
-    if (errors.length === 1) throw errors[0];
-    throw new LLMError(errors.map((error) => error.message).join(" "), { status: errors.at(-1).status });
+    if (!failures.length) throw new LLMError(`Not enough time left for the ${agent}. Try again.`, { status: 504 });
+    const messages = [...new Set(failures.map((failure) => failure.message))];
+    throw new LLMError(messages.join(" "), { status: failures.at(-1).status });
 }
