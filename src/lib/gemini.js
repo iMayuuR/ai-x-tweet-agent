@@ -12,6 +12,8 @@ const TOTAL_BUDGET_MS = 50000;
 const MIN_ATTEMPT_MS = 12000;
 const RETRY_DELAY_MS = 1000;
 const HISTORY_TWEET_LIMIT = 30;
+const HISTORY_DAYS = 7;
+const MAX_PROMPT_SIGNALS = 25;
 const DUPLICATE_JACCARD_THRESHOLD = 0.56;
 
 const DEFAULT_HASHTAGS = [
@@ -42,18 +44,6 @@ const ENGAGEMENT_LINES = [
     "This has clear viral potential for creators testing new formats.",
 ];
 
-const TOOL_FALLBACK_CONTEXT = [
-    "chatgpt.com",
-    "claude.ai",
-    "gemini.google.com",
-    "cursor.com",
-    "perplexity.ai",
-    "runwayml.com",
-    "midjourney.com",
-    "suno.com",
-    "elevenlabs.io",
-    "huggingface.co",
-].join(", ");
 
 const TOOL_LIBRARY = [
     { name: "ChatGPT", handle: "@OpenAI", link: "https://chatgpt.com", audience: "founders and PMs", useCase: "draft product specs and user stories in minutes", capability: "turn rough notes into clean drafts and action plans", hashtag: "#ChatGPT", category: "llm-chat" },
@@ -371,15 +361,12 @@ function extractTrendingHashtags(signals = []) {
 }
 
 function buildToolSignalContext(items = []) {
-    if (!items.length) {
-        return `24h tool signals unavailable. Prioritize practical tools from: ${TOOL_FALLBACK_CONTEXT}.`;
-    }
-
     const trendingTags = extractTrendingHashtags(items);
     const sourceDiversity = {};
     const sourceCounts = {};
 
-    items.slice(0, 25).forEach((item, index) => {
+    const limited = items.slice(0, MAX_PROMPT_SIGNALS);
+    limited.forEach((item, index) => {
         const source = item?.source || "Unknown";
         sourceDiversity[source] = sourceDiversity[source] || [];
         sourceDiversity[source].push(index);
@@ -394,38 +381,19 @@ function buildToolSignalContext(items = []) {
         `TRENDING TAGS FROM SIGNALS: ${trendingTags.join(", ") || "AI, LLM, GPT"}`,
         `SOURCE DIVERSITY: ${sourceSummary}`,
         "",
-        "LATEST 24H TOOL SIGNALS:"
+        "LATEST SIGNALS (best first; prefer the top of the list):"
     ];
 
-    const sortedByTime = [...items].sort((a, b) => {
-        const timeA = parseTimeAgo(a?.timeAgo);
-        const timeB = parseTimeAgo(b?.timeAgo);
-        return timeA - timeB;
-    });
-
-    const limited = sortedByTime.slice(0, 20);
     limited.forEach((item, index) => {
         const title = cleanSignalTitle(item?.title || "Untitled AI tool signal");
         const timeAgo = item?.timeAgo || "fresh";
         const source = item?.source || "Unknown";
         const url = item?.url || "";
-        contextParts.push(`${index + 1}. [${source}] ${title}${url ? ` | ${url}` : ""} | ${timeAgo}`);
+        const coverage = item?.coverage > 1 ? ` | covered by ${item.coverage} sources` : "";
+        contextParts.push(`${index + 1}. [${source}] ${title}${url ? ` | ${url}` : ""} | ${timeAgo}${coverage}${item?.note ? ` | 🔥 HOT: ${item.note}` : ""}`);
     });
 
     return contextParts.join("\n");
-}
-
-function parseTimeAgo(timeStr) {
-    if (!timeStr) return 999;
-    const match = timeStr.toString().match(/(\d+)\s*([smhd])/i);
-    if (!match) return 999;
-    const amount = parseInt(match[1], 10) || 0;
-    const unit = match[2].toLowerCase();
-    if (unit === "s") return amount / 3600;
-    if (unit === "m") return amount / 60;
-    if (unit === "h") return amount;
-    if (unit === "d") return amount * 24;
-    return 999;
 }
 
 function buildHistoryPrompt(previousTweets = [], limit = HISTORY_TWEET_LIMIT) {
@@ -749,6 +717,11 @@ async function requestTweets({
         "",
         `You MUST generate ${TARGET_TWEETS} tweets. Each tweet about a DIFFERENT tool from the signal list.`,
         "",
+        "🔥 HOT SIGNALS FIRST:",
+        "- Signals marked HOT are blowing up right now. Most of your tweets must be about them",
+        "- Use the numbers in the HOT note as proof, exactly as given. Never invent numbers",
+        "- If a HOT note says a repo is an open-source alternative to a product, make that the story",
+        "",
         "🔍 DEEP RESEARCH PER TOOL:",
         "- Look at the description and URL in the signal - understand what the tool ACTUALLY does",
         "- For GitHub repos: read the description, understand the use case",
@@ -868,33 +841,12 @@ export async function generateTweets(options = {}) {
     const nowIso = new Date().toISOString();
     const deadline = Date.now() + TOTAL_BUDGET_MS;
 
-    let signals = [];
-    let toolSignalContext = `24h AI tool pool fallback: ${TOOL_FALLBACK_CONTEXT}.`;
-    let signalsError = null;
-
-    try {
-        signals = await getTrendingNews();
-        if (signals.length === 0) {
-            signalsError = "No fresh AI tool signals found in last 24h. Please try again later when new tools launch.";
-        } else {
-            toolSignalContext = buildToolSignalContext(signals);
-        }
-    } catch (error) {
-        console.error("Tool signal fetch failed:", error);
-        signalsError = error.message;
-    }
-
-    if (signalsError) {
-        console.warn(`⚠️ Tweet signal warning: ${signalsError} — proceeding with the general tool list.`);
-        // Continue with fallback; do NOT block generation.
-    }
-
     const avoidTweets = dedupeTexts(Array.isArray(options?.avoidTweets) ? options.avoidTweets : []);
     let historyPrompt = "";
     let blockedTweets = [...avoidTweets];
     try {
         const [previousTweets, runTweets] = await Promise.all([
-            getLastDaysTweets(3),
+            getLastDaysTweets(HISTORY_DAYS),
             getRecentRunTweets(24, 180),
         ]);
         blockedTweets = dedupeTexts([...avoidTweets, ...runTweets, ...previousTweets]);
@@ -903,6 +855,12 @@ export async function generateTweets(options = {}) {
         console.error("History fetch failed:", error);
         historyPrompt = buildHistoryPrompt(avoidTweets, HISTORY_TWEET_LIMIT);
     }
+
+    const signals = await getTrendingNews({ usedTexts: blockedTweets });
+    if (!signals.length) {
+        throw Object.assign(new Error("No new AI news found in the last 48 hours. Please try again later."), { status: 503 });
+    }
+    const toolSignalContext = buildToolSignalContext(signals);
 
     let retryFeedback = "";
     let lastError = null;

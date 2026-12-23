@@ -92,7 +92,10 @@ test("generateTweets returns only the model's tweets, untouched, and throws when
 
     let modelTweets = [];
     let failWith = null;
+    let news = [{ id: 1, title: "Show HN: Orbit – a new AI coding agent", time: Date.now() / 1000 - 3600 }];
     t.mock.method(globalThis, "fetch", async (url) => {
+        if (String(url).endsWith("showstories.json")) return Response.json(news.map((item) => item.id));
+        if (String(url).includes("firebaseio.com/v0/item/")) return Response.json(news[0]);
         if (!String(url).includes("generativelanguage")) throw new Error("offline");
         if (failWith) return new Response("{}", { status: failWith });
         const text = JSON.stringify({ tweets: modelTweets.map((tweet) => ({ text: tweet, sourceAge: "2h ago" })) });
@@ -109,4 +112,9 @@ test("generateTweets returns only the model's tweets, untouched, and throws when
 
     failWith = 429;
     await assert.rejects(generateTweets(), { name: "GeminiError", status: 503, message: /quota or rate limit/ });
+
+    failWith = null;
+    modelTweets = GOOD_TWEETS;
+    news = [];
+    await assert.rejects(generateTweets(), { status: 503, message: /No new AI news/ });
 });
