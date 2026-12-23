@@ -1,3 +1,5 @@
+import { fetchFresh, parseFeedDate, selectFreshItems } from "./freshness";
+
 /**
  * Calculate relative time string.
  */
@@ -479,6 +481,8 @@ const COMMUNITY_RSS_SOURCES = [
     { source: "ArsTechnica-AI", url: "https://feeds.arstechnica.com/arstechnica/ai", limit: 8 },
 ];
 
+const MIN_TODAY_ITEMS = 15;
+
 function isToolSignalTitle(title, source = "") {
     const normalized = (title || "").toLowerCase();
     if (!normalized) return false;
@@ -628,17 +632,13 @@ async function fetchProductHuntFeed(limit = 20) {
  */
 async function fetchHackerNews(limit = 25) {
     try {
-        const topRes = await fetch("https://hacker-news.firebaseio.com/v0/showstories.json", {
-            next: { revalidate: 300 },
-        });
+        const topRes = await fetchFresh("https://hacker-news.firebaseio.com/v0/showstories.json");
         const topIds = await topRes.json();
         const slice = topIds.slice(0, limit);
 
         const items = await Promise.all(
             slice.map((id) =>
-                fetch(`https://hacker-news.firebaseio.com/v0/item/${id}.json`, {
-                    next: { revalidate: 1800 },
-                }).then((response) => response.json())
+                fetchFresh(`https://hacker-news.firebaseio.com/v0/item/${id}.json`).then((response) => response.json())
             )
         );
 
@@ -662,17 +662,13 @@ async function fetchHackerNews(limit = 25) {
  */
 async function fetchHackerNewsAsk(limit = 10) {
     try {
-        const askRes = await fetch("https://hacker-news.firebaseio.com/v0/askstories.json", {
-            next: { revalidate: 600 },
-        });
+        const askRes = await fetchFresh("https://hacker-news.firebaseio.com/v0/askstories.json");
         const askIds = await askRes.json();
         const slice = askIds.slice(0, limit);
 
         const items = await Promise.all(
             slice.map((id) =>
-                fetch(`https://hacker-news.firebaseio.com/v0/item/${id}.json`, {
-                    next: { revalidate: 1800 },
-                }).then((r) => r.json())
+                fetchFresh(`https://hacker-news.firebaseio.com/v0/item/${id}.json`).then((r) => r.json())
             )
         );
 
@@ -873,7 +869,7 @@ async function fetchGoogleNewsFallback(limit = 20) {
     try {
         const query = "new AI tool launched OR AI tool update OR Show HN AI tool";
         const url = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}+when:1d&hl=en-US&gl=US&ceid=US:en`;
-        const response = await fetch(url, { next: { revalidate: 3600 } });
+        const response = await fetchFresh(url);
         if (!response.ok) return [];
 
         const text = await response.text();
@@ -886,15 +882,14 @@ async function fetchGoogleNewsFallback(limit = 20) {
                 .replace("]]>", "")
                 .trim();
             const link = parseRssField(item, "link").trim();
-            const dateRaw = parseRssField(item, "pubDate");
-            const pubDate = dateRaw ? new Date(dateRaw).getTime() : Date.now();
+            const timestamp = parseFeedDate(parseRssField(item, "pubDate"));
 
             return {
                 title,
                 url: link || "#",
                 source: "GoogleNewsFallback",
-                timeAgo: getTimeAgo(pubDate),
-                timestamp: Math.floor(pubDate / 1000),
+                timeAgo: getTimeAgo(timestamp),
+                timestamp,
             };
         });
     } catch (error) {
@@ -903,12 +898,15 @@ async function fetchGoogleNewsFallback(limit = 20) {
     }
 }
 
+function newestFirst(items) {
+    return items.sort((a, b) => b.timestamp - a.timestamp);
+}
+
 async function fetchCommunityRssToolSignals() {
     const feeds = await Promise.all(
         COMMUNITY_RSS_SOURCES.map(async ({ source, url, limit }) => {
             try {
-                const response = await fetch(url, {
-                    next: { revalidate: 1800 },
+                const response = await fetchFresh(url, {
                     headers: {
                         "User-Agent": "ai-x-tweet-agent/1.0",
                         Accept: "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.8",
@@ -921,36 +919,35 @@ async function fetchCommunityRssToolSignals() {
                 const atomEntries = parseAtomEntries(text);
 
                 if (rssItems.length > 0) {
-                    return rssItems.slice(0, limit).map((item) => {
+                    return newestFirst(rssItems.map((item) => {
                         const title = sanitizeFeedText(parseRssField(item, "title"));
                         const link = sanitizeFeedText(parseRssField(item, "link"));
-                        const dateRaw = parseRssField(item, "pubDate") || parseRssField(item, "updated");
-                        const pubDate = dateRaw ? new Date(dateRaw).getTime() : 0;
+                        const timestamp = parseFeedDate(parseRssField(item, "pubDate") || parseRssField(item, "dc:date"));
 
                         return {
                             title,
                             url: link || "#",
                             source,
-                            timeAgo: pubDate ? getTimeAgo(pubDate) : "unknown",
-                            timestamp: pubDate ? Math.floor(pubDate / 1000) : 0,
+                            timeAgo: timestamp ? getTimeAgo(timestamp) : "unknown",
+                            timestamp,
                         };
-                    });
+                    })).slice(0, limit);
                 }
 
-                return atomEntries.slice(0, limit).map((entry) => {
+                return newestFirst(atomEntries.map((entry) => {
                     const title = sanitizeFeedText(parseRssField(entry, "title"));
                     const link = sanitizeFeedText(parseAtomLink(entry));
-                    const dateRaw = parseRssField(entry, "updated") || parseRssField(entry, "published");
-                    const pubDate = dateRaw ? new Date(dateRaw).getTime() : 0;
+                    // "updated" moves whenever an old post is edited, so it is only a last resort.
+                    const timestamp = parseFeedDate(parseRssField(entry, "published") || parseRssField(entry, "updated"));
 
                     return {
                         title,
                         url: link || "#",
                         source,
-                        timeAgo: pubDate ? getTimeAgo(pubDate) : "unknown",
-                        timestamp: pubDate ? Math.floor(pubDate / 1000) : 0,
+                        timeAgo: timestamp ? getTimeAgo(timestamp) : "unknown",
+                        timestamp,
                     };
-                });
+                })).slice(0, limit);
             } catch (error) {
                 console.error(`Community source fetch error (${source}):`, error);
                 return [];
@@ -959,21 +956,6 @@ async function fetchCommunityRssToolSignals() {
     );
 
     return feeds.flat();
-}
-
-function dedupeByTitleAndUrl(items = []) {
-    const unique = [];
-    const seen = new Set();
-
-    for (const item of items) {
-        const key = `${(item.title || "").toLowerCase().replace(/[^a-z0-9]/g, "")}|${(item.url || "").toLowerCase()}`;
-        if (!seen.has(key)) {
-            seen.add(key);
-            unique.push(item);
-        }
-    }
-
-    return unique;
 }
 
 function diversifyBySource(items = []) {
@@ -1040,59 +1022,51 @@ function diversifyBySource(items = []) {
     return picked;
 }
 
-function prioritizeSources(items = []) {
-    const sourceWeight = {
-        ProductHunt: 100,
-        GitHub: 84,
-        HackerNews: 92,
-        "Reddit-LocalLLaMA": 88,
-        "Reddit-ChatGPT": 86,
-        "Reddit-StableDiffusion": 86,
-        "Reddit-AI": 82,
-        "Reddit-AITools": 88,
-        "Reddit-AIAgents": 88,
-        "Reddit-MCP": 90,
-        "Reddit-ClaudeAI": 82,
-        "Reddit-OpenAI": 82,
-        "Reddit-MachineLearning": 78,
-        "Medium-AITools": 84,
-        "Medium-AIAgents": 84,
-        "Medium-LLM": 82,
-        "Medium-GenAI": 80,
-        "Medium-MCP": 86,
-        "Medium-AICoding": 82,
-        "Devto-AI": 80,
-        "Devto-ML": 78,
-        "Devto-AITools": 84,
-        "Devto-MCP": 86,
-        "Devto-GPT": 76,
-        "OpenAI-News": 72,
-        "GoogleAI-Blog": 72,
-        "Anthropic-News": 72,
-        "Mistral-Blog": 74,
-        "DeepSeek-Blog": 76,
-        "HuggingFace-Blog": 72,
-        TowardsDataScience: 68,
-        AnalyticsVidhya: 66,
-        "VentureBeat-AI": 60,
-        "TheVerge-AI": 58,
-        "TechCrunch-AI": 56,
-        "ArsTechnica-AI": 54,
-        GoogleNewsFallback: 40,
-    };
-
-    return [...items].sort((a, b) => {
-        const weightDiff = (sourceWeight[b.source] || 50) - (sourceWeight[a.source] || 50);
-        if (weightDiff !== 0) return weightDiff;
-        return (b.timestamp || 0) - (a.timestamp || 0);
-    });
-}
+const SOURCE_WEIGHTS = {
+    ProductHunt: 100,
+    GitHub: 84,
+    HackerNews: 92,
+    "Reddit-LocalLLaMA": 88,
+    "Reddit-ChatGPT": 86,
+    "Reddit-StableDiffusion": 86,
+    "Reddit-AI": 82,
+    "Reddit-AITools": 88,
+    "Reddit-AIAgents": 88,
+    "Reddit-MCP": 90,
+    "Reddit-ClaudeAI": 82,
+    "Reddit-OpenAI": 82,
+    "Reddit-MachineLearning": 78,
+    "Medium-AITools": 84,
+    "Medium-AIAgents": 84,
+    "Medium-LLM": 82,
+    "Medium-GenAI": 80,
+    "Medium-MCP": 86,
+    "Medium-AICoding": 82,
+    "Devto-AI": 80,
+    "Devto-ML": 78,
+    "Devto-AITools": 84,
+    "Devto-MCP": 86,
+    "Devto-GPT": 76,
+    "OpenAI-News": 72,
+    "GoogleAI-Blog": 72,
+    "Anthropic-News": 72,
+    "Mistral-Blog": 74,
+    "DeepSeek-Blog": 76,
+    "HuggingFace-Blog": 72,
+    TowardsDataScience: 68,
+    AnalyticsVidhya: 66,
+    "VentureBeat-AI": 60,
+    "TheVerge-AI": 58,
+    "TechCrunch-AI": 56,
+    "ArsTechnica-AI": 54,
+    GoogleNewsFallback: 40,
+};
 
 /**
- * Return 24h AI tool launches/updates focused feed.
- * Returns empty array if no fresh content - caller should handle this.
+ * Return today's AI launches and news, best first, without stories covered in `usedTexts`.
+ * Returns an empty array if nothing recent was found - the caller should handle this.
  */
-export async function getTrendingNews() {
+export async function getTrendingNews({ usedTexts = [] } = {}) {
     const [productHunt, hackerNews, hackerAsk, githubSignals, githubTrending, githubFresh, communitySignals] = await Promise.all([
         fetchProductHuntFeed(20),
         fetchHackerNews(25),
@@ -1102,11 +1076,6 @@ export async function getTrendingNews() {
         fetchGitHubFreshRepos(20),
         fetchCommunityRssToolSignals(),
     ]);
-
-    const now = Date.now() / 1000;
-    const last24h = now - 86400;
-    const last48h = now - 172800;
-    const last72h = now - 259200;
 
     const allItems = [
         ...productHunt,
@@ -1118,58 +1087,19 @@ export async function getTrendingNews() {
         ...communitySignals,
     ];
 
-    // Phase 1: Tool signals (24h)
-    let freshSignals = allItems
-        .filter((item) => item.timestamp >= last24h)
-        .filter((item) => isToolSignalTitle(item.title, item.source))
-        .sort((a, b) => b.timestamp - a.timestamp);
+    const select = (items) =>
+        selectFreshItems(items, {
+            usedTexts,
+            isRelevant: (item) => isToolSignalTitle(item.title, item.source) || isIndustryNews(item.title, item.source),
+            sourceWeight: (source) => SOURCE_WEIGHTS[source] || 50,
+        });
 
-    // Phase 2: Industry news (acquisitions, model releases, regulations) — also in 24h
-    let industryNews = allItems
-        .filter((item) => item.timestamp >= last24h)
-        .filter((item) => isIndustryNews(item.title, item.source))
-        .sort((a, b) => b.timestamp - a.timestamp);
-
-    // Phase 3: Fallback to 48h/72h if both empty
-    if (freshSignals.length === 0 && industryNews.length === 0) {
-        freshSignals = allItems
-            .filter((item) => item.timestamp >= last48h)
-            .filter((item) => isToolSignalTitle(item.title, item.source))
-            .sort((a, b) => b.timestamp - a.timestamp);
-
-        industryNews = allItems
-            .filter((item) => item.timestamp >= last48h)
-            .filter((item) => isIndustryNews(item.title, item.source))
-            .sort((a, b) => b.timestamp - a.timestamp);
+    let selected = select(allItems);
+    const dayAgo = Date.now() / 1000 - 86400;
+    if (selected.filter((item) => item.timestamp >= dayAgo).length < MIN_TODAY_ITEMS) {
+        // A quiet day: ask Google News for the last 24h before settling for older stories.
+        selected = select([...allItems, ...(await fetchGoogleNewsFallback(20))]);
     }
 
-    if (freshSignals.length === 0 && industryNews.length === 0) {
-        freshSignals = allItems
-            .filter((item) => item.timestamp >= last72h)
-            .filter((item) => isToolSignalTitle(item.title, item.source))
-            .sort((a, b) => b.timestamp - a.timestamp);
-
-        industryNews = allItems
-            .filter((item) => item.timestamp >= last72h)
-            .filter((item) => isIndustryNews(item.title, item.source))
-            .sort((a, b) => b.timestamp - a.timestamp);
-    }
-
-    // Phase 4: Last resort — any signals
-    if (freshSignals.length === 0 && industryNews.length === 0) {
-        freshSignals = allItems
-            .filter((item) => item.timestamp >= last72h)
-            .sort((a, b) => b.timestamp - a.timestamp);
-    }
-
-    const merged = [...freshSignals, ...industryNews];
-    let combined = dedupeByTitleAndUrl(merged);
-
-    if (combined.length > 0) {
-        const prioritized = prioritizeSources(combined);
-        const diversified = diversifyBySource(prioritized);
-        return diversified.slice(0, 50);
-    }
-
-    return [];
+    return diversifyBySource(selected).slice(0, 50);
 }
