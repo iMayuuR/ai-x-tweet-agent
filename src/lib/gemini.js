@@ -1,7 +1,6 @@
 import { getLastDaysTweets, getRecentRunTweets } from "./cache";
+import { assertLLMConfigured, generateText } from "./llm";
 import { getTrendingNews } from "./news";
-
-const MODEL_NAME = process.env.GEMINI_MODEL || "gemini-2.5-flash"; // Deployed
 
 const TARGET_TWEETS = 10;
 const MAX_TWEET_LENGTH = 268;
@@ -492,7 +491,7 @@ function parseTweetsFromContent(content) {
     }
 
     if (!parsed?.tweets || !Array.isArray(parsed.tweets)) {
-        throw new Error("Missing 'tweets' array in Gemini response");
+        throw new Error("Missing 'tweets' array in model response");
     }
 
     return parsed.tweets;
@@ -1864,7 +1863,6 @@ function buildSignalBasedTweets(signals, blockedTweets, startSeed = 0) {
 }
 
 async function requestTweets({
-    endpoint,
     nowIso,
     toolSignalContext,
     historyPrompt,
@@ -1945,64 +1943,13 @@ async function requestTweets({
         .filter(Boolean)
         .join("\n");
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 55000);
-
-    try {
-        const response = await fetch(endpoint, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            signal: controller.signal,
-            body: JSON.stringify({
-                contents: [
-                    {
-                        role: "user",
-                        parts: [{ text: prompt }],
-                    },
-                ],
-                safetySettings: [
-                    { category: "HARM_CATEGORY_HARASSMENT", threshold: "BLOCK_NONE" },
-                    { category: "HARM_CATEGORY_HATE_SPEECH", threshold: "BLOCK_NONE" },
-                    { category: "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold: "BLOCK_NONE" },
-                    { category: "HARM_CATEGORY_DANGEROUS_CONTENT", threshold: "BLOCK_NONE" },
-                ],
-                generationConfig: {
-                    temperature: 0.9,
-                    maxOutputTokens: 8192,
-                    topP: 0.95,
-                    topK: 40,
-                },
-            }),
-        });
-
-        if (!response.ok) {
-            const errorText = await response.text();
-            throw new Error(`Gemini API error (${response.status}): ${errorText}`);
-        }
-
-        const data = await response.json();
-        const content = data?.candidates?.[0]?.content?.parts
-            ?.map((part) => part.text)
-            .filter(Boolean)
-            .join("");
-
-        if (!content) {
-            throw new Error("No content in Gemini response");
-        }
-
-        return parseTweetsFromContent(content);
-    } finally {
-        clearTimeout(timeoutId);
-    }
+    const { text } = await generateText({ prompt });
+    return parseTweetsFromContent(text);
 }
 
 export async function generateTweets(options = {}) {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-        throw new Error("Missing required environment variable: GEMINI_API_KEY");
-    }
+    assertLLMConfigured();
 
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL_NAME}:generateContent?key=${apiKey}`;
     const nowIso = new Date().toISOString();
 
     let signals = [];
@@ -2047,7 +1994,6 @@ export async function generateTweets(options = {}) {
     for (let attempt = 1; attempt <= MAX_MODEL_ATTEMPTS; attempt += 1) {
         try {
             const rawTweets = await requestTweets({
-                endpoint,
                 nowIso,
                 toolSignalContext,
                 historyPrompt,
@@ -2069,10 +2015,10 @@ export async function generateTweets(options = {}) {
             }
 
             retryFeedback = issues.join("\n");
-            console.warn(`[Gemini validation] attempt ${attempt} failed:\n${retryFeedback}`);
+            console.warn(`[LLM validation] attempt ${attempt} failed:\n${retryFeedback}`);
         } catch (error) {
             retryFeedback = `Attempt ${attempt} failed: ${error.message}`;
-            console.error("Gemini attempt error:", error);
+            console.error("LLM attempt error:", error);
         }
     }
 

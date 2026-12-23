@@ -2,7 +2,7 @@
 
 ## Prerequisites
 - Node.js 18+
-- Google Gemini API Key
+- An API key for Google Gemini, FastRouter, or any OpenAI-compatible API
 
 ## Installation
 
@@ -19,6 +19,20 @@ GEMINI_API_KEY=your_gemini_api_key
 AUTH_PASSWORD=your_secret_password
 ```
 
+### Choosing the AI model
+
+Gemini is the default. Set `LLM_PROVIDER` to use something else:
+
+| `LLM_PROVIDER` | Required | Optional |
+|----------------|----------|----------|
+| `gemini` (default) | `GEMINI_API_KEY` | `GEMINI_MODEL` (default `gemini-2.5-flash`) |
+| `fastrouter` | `FASTROUTER_API_KEY` | `FASTROUTER_MODEL` (default `fastrouter/free`), `FASTROUTER_BASE_URL` |
+| `custom` | `CUSTOM_LLM_BASE_URL`, `CUSTOM_LLM_API_KEY`, `CUSTOM_LLM_MODEL` | |
+
+A comma-separated list is tried in order. `LLM_PROVIDER=fastrouter,gemini` uses FastRouter first and Gemini when FastRouter fails.
+
+FastRouter's free models need a paid credit balance above $1 and allow 10 requests per model per day ([details](https://docs.fastrouter.ai/explore-features/free-model-router)). One generation can use up to 4 requests.
+
 3. Run development server:
 ```bash
 npm run dev
@@ -26,7 +40,7 @@ npm run dev
 
 ## Features
 
-- ✨ Generate 10 daily AI tool tweets using Gemini
+- ✨ Generate 10 daily AI tool tweets using Gemini, FastRouter, or any OpenAI-compatible model
 - 🤖 Smart handle fallback for robust text
 - 🐦 Share to X/Twitter (opens composer with pre-filled text)
 - 🧵 Share to Threads (deep link)

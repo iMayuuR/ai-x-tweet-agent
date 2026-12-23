@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getLLMStatus } from "@/lib/llm";
 import { getPlatformSupport } from "@/lib/platforms";
 
 export const dynamic = "force-dynamic";
@@ -17,6 +18,7 @@ export async function GET() {
   return NextResponse.json({
     success: true,
     config: {
+      llm: getLLMStatus(),
       platforms: {
         x: {
           configured: twitterConfigured,
@@ -51,7 +53,7 @@ export async function POST(request) {
       success: false,
       message: "Configuration via API is not supported. Please set environment variables directly in .env file.",
       instructions: [
-        "Set GEMINI_API_KEY in .env for AI generation",
+        "Set GEMINI_API_KEY in .env for AI generation, or LLM_PROVIDER=fastrouter with FASTROUTER_API_KEY",
         "Restart the server after changing .env",
       ],
     });

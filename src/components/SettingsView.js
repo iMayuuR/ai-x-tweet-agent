@@ -2,6 +2,26 @@
 
 import { useState, useEffect } from "react";
 
+const ENV_TEMPLATE = `# Required: App Authentication Password
+AUTH_PASSWORD=your-secret-password
+
+# Pick the AI provider: gemini (default), fastrouter or custom.
+# A comma-separated list is tried in order, e.g. fastrouter,gemini
+LLM_PROVIDER=gemini
+
+# Google Gemini
+GEMINI_API_KEY=your-gemini-api-key
+# GEMINI_MODEL=gemini-2.5-flash
+
+# FastRouter (fastrouter/free picks any free model)
+# FASTROUTER_API_KEY=your-fastrouter-api-key
+# FASTROUTER_MODEL=fastrouter/free
+
+# Any other OpenAI-compatible API
+# CUSTOM_LLM_BASE_URL=https://example.com/v1
+# CUSTOM_LLM_API_KEY=your-api-key
+# CUSTOM_LLM_MODEL=model-id`;
+
 export default function SettingsView() {
     const [config, setConfig] = useState(null);
     const [loading, setLoading] = useState(true);
@@ -78,23 +98,11 @@ export default function SettingsView() {
     };
 
     const copyEnvInstructions = () => {
-        const instructions = `# AI Social Agent - Environment Configuration
-# Copy these to your .env file and fill in your actual values
-
-# Required: Google Gemini API Key
-GEMINI_API_KEY=your-gemini-api-key-here
-
-# Required: App Authentication Password
-AUTH_PASSWORD=your-secret-password
-
-# Optional: Custom Gemini Model (default: gemini-2.5-flash)
-# GEMINI_MODEL=gemini-2.5-flash`;
-
-        navigator.clipboard.writeText(instructions).then(() => {
+        navigator.clipboard.writeText(ENV_TEMPLATE).then(() => {
             alert("Environment configuration template copied to clipboard!");
         }).catch(() => {
             alert("Failed to copy. Please copy manually from console.");
-            console.log(instructions);
+            console.log(ENV_TEMPLATE);
         });
     };
 
@@ -146,6 +154,29 @@ AUTH_PASSWORD=your-secret-password
                 </div>
             </div>
 
+            {/* AI Model */}
+            {config?.llm?.length > 0 && (
+                <div className="bg-slate-800/30 border border-slate-700/50 rounded-xl p-5">
+                    <h3 className="text-lg font-semibold text-white mb-3">AI Model</h3>
+                    <ol className="space-y-2 text-sm">
+                        {config.llm.map((provider) => (
+                            <li key={provider.name} className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-slate-300 break-all">
+                                    {provider.label}
+                                    {provider.model && <span className="text-slate-500"> · {provider.model}</span>}
+                                </span>
+                                <span className={`text-xs font-bold px-2 py-1 rounded-full ${provider.configured ? "bg-green-500/20 text-green-400" : "bg-yellow-500/20 text-yellow-400"}`}>
+                                    {provider.configured ? "Configured" : `Check ${provider.missing.join(", ")}`}
+                                </span>
+                            </li>
+                        ))}
+                    </ol>
+                    <p className="text-xs text-slate-500 mt-3">
+                        Set LLM_PROVIDER to switch. With more than one, they are tried in this order.
+                    </p>
+                </div>
+            )}
+
             {/* Environment Configuration */}
             <div className="bg-slate-800/30 border border-slate-700/50 rounded-xl p-5">
                 <h3 className="text-lg font-semibold text-white mb-3 flex items-center gap-2">
@@ -168,12 +199,7 @@ AUTH_PASSWORD=your-secret-password
                 </button>
                 <div className="mt-4 p-4 bg-slate-900/50 rounded-lg border border-slate-700/50 overflow-x-auto">
                     <pre className="text-xs text-slate-300 font-mono">
-                        {`# Required
-GEMINI_API_KEY=your-gemini-api-key
-AUTH_PASSWORD=your-secret-password
-
-# Optional: Custom Gemini Model (default: gemini-2.5-flash)
-# GEMINI_MODEL=gemini-2.5-flash`}
+                        {ENV_TEMPLATE}
                     </pre>
                 </div>
                 <p className="text-xs text-slate-500 mt-3">
@@ -185,7 +211,7 @@ AUTH_PASSWORD=your-secret-password
             <div className="bg-gradient-to-br from-blue-900/10 to-purple-900/10 border border-blue-500/20 rounded-xl p-5">
                 <h3 className="text-lg font-semibold text-white mb-2">About AI Social Agent</h3>
                 <p className="text-slate-300 text-sm leading-relaxed mb-3">
-                    AI Social Agent generates AI tool tweets using Google Gemini and allows sharing to multiple platforms.
+                    AI Social Agent generates AI tool tweets using Google Gemini, FastRouter or any OpenAI-compatible model, and allows sharing to multiple platforms.
                     Built with Next.js, featuring PWA support and multi-platform sharing via deep links.
                 </p>
                 <div className="flex items-center gap-2 text-xs text-slate-400">
