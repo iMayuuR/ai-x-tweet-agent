@@ -8,17 +8,17 @@ AUTH_PASSWORD=your-secret-password
 # Required for the daily run
 CRON_SECRET=a-long-random-string
 
-# Pick the AI provider: gemini (default), fastrouter or custom.
-# A comma-separated list is tried in order, e.g. fastrouter,gemini
-LLM_PROVIDER=gemini
+# Pick the AI provider: gemini, fastrouter or custom. A comma-separated list is tried in order.
+# If this is not set, FastRouter is used when its key is set, then Gemini.
+# LLM_PROVIDER=fastrouter,gemini
 
 # Google Gemini
 GEMINI_API_KEY=your-gemini-api-key
 # GEMINI_MODEL=gemini-3.8-flash
 
-# FastRouter (fastrouter/free picks any free model)
+# FastRouter (uses its free models unless you list others)
 # FASTROUTER_API_KEY=your-fastrouter-api-key
-# FASTROUTER_MODEL=fastrouter/free
+# FASTROUTER_MODEL=openai/gpt-oss-120b:free,google/gemma4-26b:free
 
 # Any other OpenAI-compatible API
 # CUSTOM_LLM_BASE_URL=https://example.com/v1
@@ -167,10 +167,10 @@ export default function SettingsView() {
                 <div className="bg-slate-800/30 border border-slate-700/50 rounded-xl p-5">
                     <h3 className="text-lg font-semibold text-white mb-3">AI Agents</h3>
                     <dl className="space-y-3 text-sm">
-                        {config.llm.map(({ agent, providers }) => (
+                        {config.llm.map(({ agent, models }) => (
                             <div key={agent}>
                                 <dt className="font-semibold text-slate-300 capitalize">{agent}</dt>
-                                {providers.map(({ label, model, problem }) => (
+                                {models.map(({ label, model, problem }) => (
                                     <dd key={`${label}-${model}`} className="text-slate-400 break-all">
                                         {label}{model && ` · ${model}`}
                                         <span className={`ml-2 text-xs font-bold ${problem ? "text-yellow-400" : "text-green-400"}`}>
@@ -183,6 +183,7 @@ export default function SettingsView() {
                     </dl>
                     <p className="text-xs text-slate-500 mt-3">
                         The curator picks the stories, the writer drafts the posts and the editor checks them.
+                        Each one uses its first model and moves down the list when that fails.
                     </p>
                 </div>
             )}

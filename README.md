@@ -27,17 +27,17 @@ GITHUB_TOKEN=
 
 ### Choosing the AI model
 
-Gemini is the default. Set `LLM_PROVIDER` to use something else:
+Without `LLM_PROVIDER`, FastRouter is used when `FASTROUTER_API_KEY` is set, with Gemini as the backup. Set `LLM_PROVIDER` to choose yourself:
 
 | `LLM_PROVIDER` | Required | Optional |
 |----------------|----------|----------|
-| `gemini` (default) | `GEMINI_API_KEY` | `GEMINI_MODEL` (default `gemini-3.8-flash`) |
-| `fastrouter` | `FASTROUTER_API_KEY` | `FASTROUTER_MODEL` (default `fastrouter/free`), `FASTROUTER_BASE_URL` |
+| `gemini` | `GEMINI_API_KEY` | `GEMINI_MODEL` (default `gemini-3.8-flash`) |
+| `fastrouter` | `FASTROUTER_API_KEY` | `FASTROUTER_MODEL` (default: the free models below), `FASTROUTER_BASE_URL` |
 | `custom` | `CUSTOM_LLM_BASE_URL`, `CUSTOM_LLM_API_KEY`, `CUSTOM_LLM_MODEL` | |
 
 A comma-separated list is tried in order. `LLM_PROVIDER=fastrouter,gemini` uses FastRouter first and Gemini when FastRouter fails.
 
-FastRouter's free models need a paid credit balance above $1 and allow 10 requests per model per day ([details](https://docs.fastrouter.ai/explore-features/free-model-router)). One generation makes 3 requests, one per agent.
+FastRouter's free models need a paid credit balance above $1 and allow 10 requests per model per day ([details](https://docs.fastrouter.ai/explore-features/free-model-router)). One generation makes 3 requests, one per agent. Each agent starts with a different free model and moves to the next when one is used up, slow or gives a broken answer: `openai/gpt-oss-120b:free`, `openai/gpt-oss-20b:free`, `google/gemma4-26b:free`, `nvidia/nemotron-3-super:free` and `sarvam/sarvam-105b:free`.
 
 ### How posts are made
 
