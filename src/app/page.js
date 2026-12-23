@@ -270,7 +270,7 @@ export default function Home() {
                 fetch('/api/mark', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ date, index, platform }),
+                    body: JSON.stringify({ date, index, platform, runId: selectedRunId || undefined }),
                 }).catch(err => {
                     console.error('Failed to mark as posted:', err);
                 });

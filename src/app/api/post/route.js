@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { buildDeepLink, getPlatformSupport, getBestPostMethod } from "@/lib/platforms";
+import { markTweeted, recordPost } from "@/lib/cache";
 
 export const dynamic = "force-dynamic";
 
@@ -77,21 +78,15 @@ export async function POST(request) {
       }
     }
 
-    // If date and index provided, mark as posted for this platform
-    if (date && typeof index === 'number') {
-      // Only mark as posted for successful platform posts
-      const successfulPlatforms = selectedPlatforms.filter(p => results[p]?.success);
-      const baseUrl = request.nextUrl.origin;
-      for (const platform of successfulPlatforms) {
-        try {
-          await fetch(`${baseUrl}/api/mark`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ date, index, platform }),
-          });
-        } catch (markErr) {
-          console.error(`Failed to mark tweet as posted to ${platform}:`, markErr);
+    // Count each successful post, and mark the tweet as posted when we know which one it is
+    for (const platform of selectedPlatforms.filter(p => results[p]?.success)) {
+      if (date && typeof index === 'number') {
+        const marked = await markTweeted(date, index, platform);
+        if (!marked.ok) {
+          console.error(`Failed to mark tweet as posted to ${platform}: ${marked.error}`);
         }
+      } else {
+        await recordPost(platform);
       }
     }
 
