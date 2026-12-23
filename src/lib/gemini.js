@@ -425,7 +425,7 @@ function buildToolSignalContext(items = []) {
         const source = item?.source || "Unknown";
         const url = item?.url || "";
         const coverage = item?.coverage > 1 ? ` | covered by ${item.coverage} sources` : "";
-        contextParts.push(`${index + 1}. [${source}] ${title}${url ? ` | ${url}` : ""} | ${timeAgo}${coverage}`);
+        contextParts.push(`${index + 1}. [${source}] ${title}${url ? ` | ${url}` : ""} | ${timeAgo}${coverage}${item?.note ? ` | 🔥 HOT: ${item.note}` : ""}`);
     });
 
     return contextParts.join("\n");
@@ -1851,6 +1851,11 @@ async function requestTweets({
         "═══════════════════════════════════════",
         "",
         `You MUST generate ${TARGET_TWEETS} tweets. Each tweet about a DIFFERENT tool from the signal list.`,
+        "",
+        "🔥 HOT SIGNALS FIRST:",
+        "- Signals marked HOT are blowing up right now. Most of your tweets must be about them",
+        "- Use the numbers in the HOT note as proof, exactly as given. Never invent numbers",
+        "- If a HOT note says a repo is an open-source alternative to a product, make that the story",
         "",
         "🔍 DEEP RESEARCH PER TOOL:",
         "- Look at the description and URL in the signal - understand what the tool ACTUALLY does",
