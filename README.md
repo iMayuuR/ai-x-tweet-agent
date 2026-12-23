@@ -2,7 +2,7 @@
 
 ## Prerequisites
 - Node.js 18+
-- Google Gemini API Key
+- An API key for Google Gemini, FastRouter, or any OpenAI-compatible API
 
 ## Installation
 
@@ -25,6 +25,37 @@ GITHUB_TOKEN=
 `AUTH_PASSWORD` is required in production. It also signs the login cookie, so changing it signs everyone out.
 `CRON_SECRET` is required for the daily run at `/api/cron`. Vercel sends it automatically once it is set in the project's environment variables.
 
+### Choosing the AI model
+
+Gemini is the default. Set `LLM_PROVIDER` to use something else:
+
+| `LLM_PROVIDER` | Required | Optional |
+|----------------|----------|----------|
+| `gemini` (default) | `GEMINI_API_KEY` | `GEMINI_MODEL` (default `gemini-3.8-flash`) |
+| `fastrouter` | `FASTROUTER_API_KEY` | `FASTROUTER_MODEL` (default `fastrouter/free`), `FASTROUTER_BASE_URL` |
+| `custom` | `CUSTOM_LLM_BASE_URL`, `CUSTOM_LLM_API_KEY`, `CUSTOM_LLM_MODEL` | |
+
+A comma-separated list is tried in order. `LLM_PROVIDER=fastrouter,gemini` uses FastRouter first and Gemini when FastRouter fails.
+
+FastRouter's free models need a paid credit balance above $1 and allow 10 requests per model per day ([details](https://docs.fastrouter.ai/explore-features/free-model-router)). One generation makes 3 requests, one per agent.
+
+### How posts are made
+
+1. **Curator** picks the stories most likely to be shared from the live news and repo feeds.
+2. The app opens each story's page for its facts and image, and drops dead links.
+3. **Writer** drafts one post per story from those facts.
+4. **Editor** compares each draft with the facts and fixes or rejects it.
+
+The app adds the link, image and account tag from the story itself, so a model cannot invent them. Posts that are too long or contain numbers missing from the source are dropped, so a batch can have fewer than 10.
+
+Each agent can use its own model with `LLM_CURATOR`, `LLM_WRITER` and `LLM_EDITOR`, written as `provider` or `provider:model`:
+
+```env
+LLM_PROVIDER=gemini
+LLM_CURATOR=fastrouter:openai/gpt-oss-20b:free
+LLM_EDITOR=fastrouter:openai/gpt-oss-120b:free,gemini
+```
+
 ### Storage
 Tweets, history, posted marks and stats are saved in Redis when these are set:
 ```env
@@ -42,7 +73,7 @@ npm run dev
 
 ## Features
 
-- ✨ Generate 10 daily AI tool tweets using Gemini
+- ✨ Generate 10 daily AI tool tweets using Gemini, FastRouter, or any OpenAI-compatible model
 - 🤖 Smart handle fallback for robust text
 - 🐦 Share to X/Twitter (opens composer with pre-filled text)
 - 🧵 Share to Threads (deep link)

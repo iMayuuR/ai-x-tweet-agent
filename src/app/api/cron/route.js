@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { generateTweets } from "@/lib/gemini";
+import { generateTweets } from "@/lib/agents";
 import { cacheTweets, cleanupOldTweets } from "@/lib/cache";
 import { safeEqual } from "@/lib/session";
 
