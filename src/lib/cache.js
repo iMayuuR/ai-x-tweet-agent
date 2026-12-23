@@ -4,8 +4,9 @@ const DAYS = "days"; // date -> { tweets, generatedAt }
 const RUNS = "runs"; // run id -> run snapshot
 const STATS = "stats"; // counters: total, platform:<id>, day:<date>, plus lastReset
 const DAY_MS = 24 * 60 * 60 * 1000;
-const RUN_RETENTION_MS = DAY_MS;
-const MAX_RUNS = 40;
+const RETENTION_DAYS = 7; // Tweets and saved runs are deleted after this. Stats are kept.
+const RETENTION_MS = RETENTION_DAYS * DAY_MS;
+const MAX_RUNS = 100;
 
 function toDateString(date) {
     return date.toLocaleDateString("en-CA", {
@@ -19,6 +20,11 @@ function getTodayDate() {
 
 function getDateDaysAgo(days) {
     return toDateString(new Date(Date.now() - days * DAY_MS));
+}
+
+function getExpiry(generatedAt) {
+    const stamp = new Date(generatedAt || 0).getTime();
+    return (stamp > 0 ? stamp : Date.now()) + RETENTION_MS;
 }
 
 function normalizeTweet(tweet) {
@@ -61,7 +67,7 @@ function pruneRuns(runs = []) {
     const now = Date.now();
     return runs.filter((run) => {
         const stamp = new Date(run.generatedAt || 0).getTime();
-        return Number.isFinite(stamp) && now - stamp <= RUN_RETENTION_MS;
+        return Number.isFinite(stamp) && now - stamp <= RETENTION_MS;
     });
 }
 
@@ -85,8 +91,7 @@ export async function saveTweetRunSnapshot({ date, tweets, generatedAt }) {
         tweets: normalizeTweets(tweets),
     };
 
-    await store.set(RUNS, { [snapshot.id]: snapshot });
-    await removeOldRuns();
+    await store.set(RUNS, { [snapshot.id]: snapshot }, getExpiry(snapshot.generatedAt));
     return snapshot;
 }
 
@@ -135,12 +140,13 @@ export async function cacheTweets(tweets) {
     const generatedAt = new Date().toISOString();
     const initialized = normalizeTweets(tweets);
 
-    await store.set(DAYS, { [today]: { tweets: initialized, generatedAt } });
+    await store.set(DAYS, { [today]: { tweets: initialized, generatedAt } }, getExpiry(generatedAt));
     await saveTweetRunSnapshot({
         date: today,
         tweets: initialized,
         generatedAt,
     });
+    await cleanupOldTweets();
 
     return { date: today, tweets: initialized, generatedAt };
 }
@@ -199,7 +205,7 @@ export async function markTweeted(dateStr, index, platform = null, runId = null)
             tweet.posted = !tweet.posted;
         }
 
-        await store.set(group, { [field]: { ...entry, tweets } });
+        await store.set(group, { [field]: { ...entry, tweets } }, getExpiry(entry.generatedAt));
         if (isNewPost) await recordPost(platform);
 
         return { ok: true, posted: tweet.posted, postedTo: tweet.postedTo };
@@ -214,7 +220,11 @@ export async function getAvailableDates() {
     return (await store.fields(DAYS)).sort().reverse();
 }
 
-export async function cleanupOldTweets(keepDays = 30) {
+/**
+ * Delete tweets and runs past the retention period. Redis also expires them by
+ * itself; this covers the file store and entries saved without an expiry.
+ */
+export async function cleanupOldTweets(keepDays = RETENTION_DAYS) {
     try {
         const cutoff = getDateDaysAgo(keepDays);
         const oldDates = (await store.fields(DAYS)).filter((date) => date < cutoff);

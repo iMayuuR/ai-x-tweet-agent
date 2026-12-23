@@ -8,6 +8,9 @@ import { Redis } from "@upstash/redis";
  * - Redis (Upstash) when its credentials are set. Data survives redeploys.
  * - JSON files otherwise: .cache/ locally, /tmp on Vercel. /tmp is wiped on
  *   every redeploy, so a Vercel deployment needs Redis to keep its data.
+ *
+ * set() takes an optional expiry time (ms since epoch). Redis then deletes those
+ * fields by itself. The file store ignores it and relies on cleanup in cache.js.
  */
 const KEY_PREFIX = "ai-x-tweet-agent:";
 
@@ -19,7 +22,12 @@ function createRedisStore(url, token) {
         get: (name, field) => redis.hget(key(name), field),
         getAll: async (name) => (await redis.hgetall(key(name))) || {},
         fields: (name) => redis.hkeys(key(name)),
-        set: (name, values) => redis.hset(key(name), values),
+        set: async (name, values, expiresAt = null) => {
+            const tx = redis.multi().hset(key(name), values);
+            // Writing a field clears its expiry, so it is set again every time.
+            if (expiresAt) tx.hexpireat(key(name), Object.keys(values), Math.ceil(expiresAt / 1000));
+            await tx.exec();
+        },
         remove: async (name, fields) => {
             if (fields.length > 0) await redis.hdel(key(name), ...fields);
         },

@@ -25,7 +25,7 @@ export default function Header({
     const formatRunLabel = (run) => {
         const generated = run?.generatedAt ? new Date(run.generatedAt) : null;
         const timeLabel = generated
-            ? generated.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true })
+            ? generated.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true })
             : "Saved";
         const count = run?.count || 10;
         return `${timeLabel} - ${count}`;
@@ -132,7 +132,7 @@ export default function Header({
 
                                 {savedRuns.length > 0 && (
                                     <div className="history-section">
-                                        <h3>Saved Sessions (24h)</h3>
+                                        <h3>Saved Sessions (7 days)</h3>
                                         <div className="history-list">
                                             {savedRuns.map(run => (
                                                 <button

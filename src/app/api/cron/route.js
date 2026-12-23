@@ -10,7 +10,7 @@ export const maxDuration = 60;
  * GET /api/cron
  * Vercel Cron endpoint — called daily at 6:00 AM UTC.
  * Requires CRON_SECRET, which Vercel sends as a Bearer token.
- * Generates fresh tweets and cleans up old cache files (>3 days).
+ * Generates fresh tweets and deletes tweets older than 7 days.
  */
 export async function GET(request) {
     try {
@@ -26,9 +26,9 @@ export async function GET(request) {
             return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
         }
 
-        // Cleanup old tweet files
+        // Also runs after each generation; here it runs even if generation fails
         const deleted = await cleanupOldTweets();
-        console.log(`[CRON] Cleaned up ${deleted} old tweet file(s)`);
+        console.log(`[CRON] Cleaned up ${deleted} old day(s) of tweets`);
 
         // Generate fresh tweets
         const tweets = await generateTweets();

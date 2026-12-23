@@ -68,6 +68,8 @@ On Vercel, add **Upstash for Redis** from the Marketplace (Storage tab), connect
 project, then redeploy. Vercel sets both variables for you. Without them the app
 uses temporary files on Vercel, which are lost on every redeploy, and `.cache/` elsewhere.
 
+Tweets and saved runs are deleted automatically after 7 days. Stats are kept.
+
 3. Run development server:
 ```bash
 npm run dev
