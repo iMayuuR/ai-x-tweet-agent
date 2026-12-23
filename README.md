@@ -23,6 +23,16 @@ CRON_SECRET=a_long_random_string
 `AUTH_PASSWORD` is required in production. It also signs the login cookie, so changing it signs everyone out.
 `CRON_SECRET` is required for the daily run at `/api/cron`. Vercel sends it automatically once it is set in the project's environment variables.
 
+### Storage
+Tweets, history, posted marks and stats are saved in Redis when these are set:
+```env
+KV_REST_API_URL=...
+KV_REST_API_TOKEN=...
+```
+On Vercel, add **Upstash for Redis** from the Marketplace (Storage tab), connect it to this
+project, then redeploy. Vercel sets both variables for you. Without them the app
+uses temporary files on Vercel, which are lost on every redeploy, and `.cache/` elsewhere.
+
 3. Run development server:
 ```bash
 npm run dev
