@@ -15,7 +15,8 @@ import Snackbar from "@/components/Snackbar";
 import StatsView from "@/components/StatsView";
 import HistoryView from "@/components/HistoryView";
 import SettingsView from "@/components/SettingsView";
-import { getXWeightedLength } from "@/lib/tweetText";
+import { buildDeepLink } from "@/lib/platforms";
+import { getPlatformText, getXWeightedLength } from "@/lib/tweetText";
 
 export default function Home() {
     const [tweets, setTweets] = useState([]);
@@ -258,12 +259,7 @@ export default function Home() {
 
         try {
             // Build deep link URL directly on client (opens immediately, avoids popup blocker)
-            let deepLinkUrl = '';
-            if (platform === 'x') {
-                deepLinkUrl = `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}`;
-            } else if (platform === 'threads') {
-                deepLinkUrl = `https://www.threads.net/intent/post?text=${encodeURIComponent(text)}`;
-            }
+            const deepLinkUrl = buildDeepLink(platform, text);
 
             // Open URL immediately in new tab (synchronous, triggered by user click)
             if (deepLinkUrl) {
@@ -355,8 +351,7 @@ export default function Home() {
 
     const avgXLength = tweets.length > 0
         ? Math.round(tweets.reduce((sum, t) => {
-            const txt = typeof t === "string" ? t : t.text;
-            return sum + getXWeightedLength(txt);
+            return sum + getXWeightedLength(getPlatformText(t, "x"));
         }, 0) / tweets.length)
         : 0;
 

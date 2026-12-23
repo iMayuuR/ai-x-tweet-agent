@@ -1,20 +1,20 @@
 import { getLastDaysTweets, getRecentRunTweets } from "./cache";
 import { askModel, assertLLMConfigured } from "./llm";
 import { getTrendingNews } from "./news";
+import { MAX_X_HASHTAGS, buildDraft } from "./posts.js";
 import { researchStory } from "./research";
-import { X_MAX_TWEET_LENGTH, getXWeightedLength } from "./tweetText.js";
 
 /**
  * Three agents make a batch: the curator picks stories, the writer drafts posts and the
- * editor checks them. Links, images and handles are attached by code from the real story.
+ * editor checks them. Every story gets a compact post for X and a longer one for Threads.
+ * Links, images and handles are attached by code from the real story.
  */
 
 const TARGET_TWEETS = 10;
 const STORIES_TO_PICK = 13; // Spares for dead links and rejected drafts
 const MAX_CANDIDATES = 50;
-const MAX_HASHTAGS = 2;
-const MIN_TEXT_LENGTH = 60;
-const WRITER_TEXT_LIMIT = 200;
+const X_TEXT_LIMIT = 180; // Leaves room for the link and hashtags
+const THREADS_TEXT_LIMIT = 380; // Threads counts the whole link, so leave room for a long one
 
 // Vercel stops the request at 60 seconds.
 const TOTAL_BUDGET_MS = 54000;
@@ -72,6 +72,7 @@ function describeStory(story) {
         coverage: story.coverage > 1 ? story.coverage : undefined,
         note: story.note,
         description: story.description || undefined,
+        details: story.details || undefined,
     });
 }
 
@@ -99,25 +100,51 @@ async function curate(stories, recentTweets, timeoutMs) {
     return matchStories(picks, stories).map(({ story }) => story);
 }
 
+// Modelled on creators whose AI posts travel: a reaction or a bold claim first, then the name,
+// then short proof lines. The energy comes from the framing. The facts stay the story's own.
 const WRITING_RULES = [
-    "- Line 1 is the hook. Then a blank line, then 1 or 2 short lines on what it does and why it matters.",
-    `- At most ${WRITER_TEXT_LIMIT} characters, in complete sentences. Simple, confident English, like a developer telling friends.`,
-    "- If a story has no description, say only what its title says. Do not guess how it works.",
-    "- Line 1 must make people stop scrolling: a contrast, a surprising number, or what this changes for them.",
-    "- Use only facts from the story. Never invent numbers, features, quotes, prices, or that you tried it.",
+    "VOICE, for both versions:",
+    "- Sound like an excited friend who just found something wild, not a news site or a brand. Use contractions and",
+    "  short sentences. Even a small repo must feel like a discovery: lead with the pain it removes, what it replaces,",
+    "  or how absurd it is that this is free.",
+    "- Line 1 decides everything. Use a different hook type for each story, such as:",
+    "  who did it ('Someone just put a whole X inside Y.'), reaction ('This is actually nuts.'),",
+    "  contrast ('Companies charge for this. This repo does it for free.'), result ('Your laptop can now do X.'),",
+    "  numbers ('N stars in D days. For a repo that does one thing.'). Write your own words, do not copy these.",
+    "- Name it right after the hook, for example 'It's called NAME.'",
+    "- Stars are proof, so use the exact count when it is impressive. When it is low, say it is still early or",
+    "  under the radar instead.",
+    "",
+    "FACTS, for both versions:",
+    "- Use only facts from the story. Never invent numbers, features, quotes or prices. Say 'free' or 'runs locally'",
+    "  only if the story says so or it is an open-source repo you can run yourself.",
+    "- Never claim you tried it, paid for something or saved money. 'Just found this' is fine.",
+    "- If a story has no description or details, say only what its title says.",
     "- If the note says a repo is an open-source alternative to a product, make that the hook.",
-    "- Keep the exact meaning. If a page dropped a promise, that does not prove the opposite.",
-    "- Name the product or repo. Vary the hooks. At most 1 emoji.",
-    "- No links, @handles or hashtags in the text. The app adds the link.",
-    "- No clichés such as 'game changer', 'JUST LAUNCHED' or 'Thoughts?'. A question is fine only if it is specific.",
-    `- hashtags: 1 or ${MAX_HASHTAGS} specific to the story, such as OpenSource or the product name.`,
+    "- No links, @handles or hashtags in the text. The app adds them. No 'game changer', 'revolutionary' or",
+    "  'Thoughts?'.",
+    "",
+    `x (at most ${X_TEXT_LIMIT} characters):`,
+    "- 2 or 3 short lines with single line breaks and never a blank line. The hook, then the name with what it does.",
+    "- At most 1 emoji.",
+    "",
+    `threads (200 to ${THREADS_TEXT_LIMIT} characters):`,
+    "- Not a longer copy of x: use a different first line and tell it like a story.",
+    "- Hook, blank line, 'It's called NAME.' with what it does in plain words, blank line, then 2 to 4 punchy proof",
+    "  lines (such as 'No cloud. No account.' or lines that start with →), blank line, then a last line that makes",
+    "  people reply or save: a sharp opinion, who needs this, or a specific question.",
+    "- At most 2 emojis.",
+    "",
+    `hashtags: ${MAX_X_HASHTAGS}, most relevant first. Mix 2 big tags people follow that truly fit (AI, OpenSource, AIAgents,`,
+    "  LLM, GitHub, ClaudeCode, ChatGPT, DevTools, Coding, MCP) with 2 specific to the story, such as the product name.",
 ].join("\n");
 
-const POSTS_FORMAT = 'Return only JSON: {"posts":[{"id":1,"text":"...","hashtags":["OpenSource"]}]}';
+const POST_FORMAT = '{"id":1,"x":"...","threads":"...","hashtags":["AI","OpenSource"]}';
 
 async function write(stories, timeoutMs) {
     const prompt = [
-        "You write posts for a popular X account about AI. Write one post for each story below.",
+        "You write viral posts about AI for a creator with a big following on X and Threads.",
+        "For each story below, write two versions: x and threads. Keep every id.",
         "",
         "RULES:",
         WRITING_RULES,
@@ -127,7 +154,7 @@ async function write(stories, timeoutMs) {
         "STORIES (one JSON object per line):",
         ...stories.map(describeStory),
         "",
-        POSTS_FORMAT,
+        `Return only JSON: {"posts":[${POST_FORMAT}]}`,
     ].join("\n");
 
     const { posts } = await askAgent("writer", prompt, ["posts"], timeoutMs);
@@ -137,9 +164,10 @@ async function write(stories, timeoutMs) {
 async function edit(drafts, timeoutMs) {
     const stories = drafts.map((draft) => draft.story);
     const prompt = [
-        "You are the editor of a popular X account about AI. Compare each draft with its story.",
+        "You are the editor of a popular AI creator on X and Threads. Compare each draft with its story.",
         "- fixes: rewrite only drafts with a claim the story does not support or with a listed problem.",
-        "  Change as little as possible and keep the hook. Do not restyle drafts that are already correct.",
+        "  Change as little as possible and keep the hook and its energy. Hype in the wording is wanted, false facts are not.",
+        "  Return only the version you changed, x or threads. Do not restyle drafts that are already correct.",
         "- rejects: ids of drafts whose story is a joke, unclear, or too thin to interest anyone.",
         "Most drafts need neither, so both lists can be empty.",
         "",
@@ -150,90 +178,25 @@ async function edit(drafts, timeoutMs) {
         "",
         ...drafts.map((draft) => [
             `STORY ${describeStory(draft.story)}`,
-            `DRAFT ${JSON.stringify({ id: draft.story.id, text: draft.text, hashtags: draft.hashtags })}`,
-            draft.problems.length ? `PROBLEMS ${draft.problems.join("; ")}` : "",
+            `DRAFT ${JSON.stringify({ id: draft.story.id, x: draft.x, threads: draft.threads, hashtags: draft.hashtags })}`,
+            draft.xProblems.length ? `PROBLEMS in x: ${draft.xProblems.join("; ")}` : "",
+            draft.threadsProblems.length ? `PROBLEMS in threads: ${draft.threadsProblems.join("; ")}` : "",
             "",
         ].filter(Boolean).join("\n")),
         "",
-        'Return only JSON: {"fixes":[{"id":1,"text":"...","hashtags":["OpenSource"]}],"rejects":[2]}',
+        `Return only JSON: {"fixes":[${POST_FORMAT}],"rejects":[2]}`,
     ].join("\n");
 
     const { fixes, rejects } = await askAgent("editor", prompt, ["fixes", "rejects"], timeoutMs);
-    const fixed = new Map(matchStories(fixes, stories).map(({ item, story }) => [story.id, buildDraft(item, story)]));
+    const originals = new Map(drafts.map((draft) => [draft.story.id, draft]));
+    const fixed = new Map(
+        matchStories(fixes, stories).map(({ item, story }) => [story.id, buildDraft(item, story, originals.get(story.id))])
+    );
     const rejected = new Set(matchStories(rejects, stories).map(({ story }) => story.id));
     console.log(`[agents] editor fixed ${fixed.size} and rejected ${rejected.size} of ${drafts.length} drafts`);
     return drafts
         .filter((draft) => !rejected.has(draft.story.id))
         .map((draft) => fixed.get(draft.story.id) || draft);
-}
-
-/** Calling a closed product open source would be a false claim, so check that tag against the story. */
-function isOpenSource(story) {
-    return /\/\/(www\.)?(github|gitlab)\.com\//i.test(story.url)
-        || /open[\s-]?(source|weight)/i.test(`${story.title} ${story.description} ${story.note ?? ""}`);
-}
-
-function cleanHashtags(hashtags, story) {
-    const tags = (Array.isArray(hashtags) ? hashtags : [])
-        .map((tag) => String(tag).replace(/[^\p{L}\p{N}_]/gu, ""))
-        .filter((tag) => /\p{L}/u.test(tag) && tag.length <= 30)
-        .filter((tag) => !/^open_?source/i.test(tag) || isOpenSource(story));
-    return [...new Map(tags.map((tag) => [tag.toLowerCase(), tag])).values()].slice(0, MAX_HASHTAGS);
-}
-
-function normalizeNumber(value) {
-    return value.replace(/,/g, "").replace(/\.0+$/, "");
-}
-
-/** Numbers of two digits or more that the story never mentions. */
-function findInventedNumbers(text, story) {
-    const facts = `${story.title} ${story.description} ${story.note ?? ""} ${story.stars ?? ""} ${story.heat ? Math.round(story.heat) : ""}`;
-    const numbers = (value) => (value.match(/\d[\d,]*(?:\.\d+)?/g) || []).map((n) => normalizeNumber(n.replace(/,$/, "")));
-    const known = new Set(numbers(facts));
-    if (story.stars >= 1000) {
-        const thousands = story.stars / 1000;
-        [Math.floor(thousands), Math.round(thousands), Math.floor(thousands * 10) / 10, thousands.toFixed(1)]
-            .forEach((n) => known.add(normalizeNumber(String(n))));
-        known.add(String(Math.floor(thousands) * 1000));
-    }
-    return numbers(text).filter((n) => n.length > 1 && !known.has(n));
-}
-
-/** Add the real link, then hashtags and the handle while they fit. */
-function composeTweet(text, hashtags, story) {
-    const compose = (tags, handle) => {
-        const footer = [handle, ...tags.map((tag) => `#${tag}`)].filter(Boolean).join(" ");
-        return [text, story.url, footer].filter(Boolean).join("\n\n");
-    };
-    const options = [
-        compose(hashtags, story.handle),
-        compose(hashtags, null),
-        compose(hashtags.slice(0, 1), null),
-        compose([], null),
-    ];
-    return options.find((option) => getXWeightedLength(option) <= X_MAX_TWEET_LENGTH) || options.at(-1);
-}
-
-export function buildDraft(item, story) {
-    const text = String(item?.text || "")
-        .replace(URL_RE, "")
-        .replace(/(\s+[#@]\w+)+\s*$/, "")
-        .replace(/(^|\s)@(?=\w)/g, "$1")
-        .replace(/[^\S\n]+/g, " ")
-        .replace(/ ?\n ?/g, "\n")
-        .replace(/\n{3,}/g, "\n\n")
-        .trim();
-    const hashtags = cleanHashtags(item?.hashtags, story);
-    const tweet = composeTweet(text, hashtags, story);
-
-    const problems = [];
-    const length = getXWeightedLength(tweet);
-    if (length > X_MAX_TWEET_LENGTH) problems.push(`${length - X_MAX_TWEET_LENGTH} characters too long`);
-    if (text.length < MIN_TEXT_LENGTH) problems.push("too short");
-    const invented = findInventedNumbers(text, story);
-    if (invented.length) problems.push(`numbers not in the story: ${invented.join(", ")}`);
-
-    return { story, text, hashtags, tweet, problems };
 }
 
 async function loadRecentTweets(avoidTweets) {
@@ -309,14 +272,19 @@ export async function generateTweets({ avoidTweets = [] } = {}) {
     }
 
     const accepted = finals.filter((draft) => {
-        if (draft.problems.length) console.warn(`[agents] dropped "${draft.story.title}": ${draft.problems.join("; ")}`);
-        return !draft.problems.length;
+        if (draft.xProblems.length) console.warn(`[agents] dropped "${draft.story.title}": ${draft.xProblems.join("; ")}`);
+        return !draft.xProblems.length;
     });
     if (!accepted.length) throw new Error("No draft passed the quality checks. Try again.");
 
-    return accepted.slice(0, TARGET_TWEETS).map(({ story, tweet }) => ({
-        text: tweet,
-        sourceAge: story.timeAgo,
-        imageUrl: story.imageUrl,
-    }));
+    return accepted.slice(0, TARGET_TWEETS).map(({ story, xPost, threadsPost, threadsProblems }) => {
+        // Without a usable Threads version, the app shows the X text on Threads too.
+        if (threadsProblems.length) console.warn(`[agents] no Threads version for "${story.title}": ${threadsProblems.join("; ")}`);
+        return {
+            text: xPost,
+            threadsText: threadsProblems.length ? null : threadsPost,
+            sourceAge: story.timeAgo,
+            imageUrl: story.imageUrl,
+        };
+    });
 }

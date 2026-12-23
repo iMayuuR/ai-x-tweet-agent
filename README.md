@@ -42,8 +42,8 @@ FastRouter's free models need a paid credit balance above $1 and allow 10 reques
 ### How posts are made
 
 1. **Curator** picks the stories most likely to be shared from the live news and repo feeds.
-2. The app opens each story's page for its facts and image, and drops dead links.
-3. **Writer** drafts one post per story from those facts.
+2. The app opens each story's page for its facts and image (and the README for GitHub repos), and drops dead links.
+3. **Writer** drafts two posts per story from those facts: a compact one for X with up to 4 hashtags and no blank lines, and a longer, story-style one for Threads with one topic tag.
 4. **Editor** compares each draft with the facts and fixes or rejects it.
 
 The app adds the link, image and account tag from the story itself, so a model cannot invent them. Posts that are too long or contain numbers missing from the source are dropped, so a batch can have fewer than 10.

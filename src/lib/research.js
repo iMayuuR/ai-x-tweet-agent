@@ -1,10 +1,13 @@
 /**
- * Opens a story's own page to get facts, an image and an account handle.
+ * Opens a story's own page, and a repo's README, to get facts, an image and an account handle.
  * Everything here comes from the page, never from a model.
  */
 
 const PAGE_TIMEOUT_MS = 5000;
 const MAX_HTML_LENGTH = 300000;
+const MAX_README_LENGTH = 30000;
+const MAX_DETAILS_LENGTH = 1000;
+const GITHUB_REPO_RE = /^https?:\/\/(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?(?:[?#].*)?$/i;
 const DEAD_STATUSES = new Set([404, 410]);
 
 // On these sites twitter:site is the platform, not the author or the project.
@@ -62,10 +65,44 @@ function readHandle(meta) {
     return handle && !PLATFORM_HANDLES.has(handle.toLowerCase()) ? handle : null;
 }
 
+/** Plain sentences and bullets of a README, without badges, code, tables and HTML. */
+export function readmeToText(markdown) {
+    const lines = markdown
+        .replace(/<!--[\s\S]*?-->/g, "")
+        .replace(/^(```|~~~)[\s\S]*?^\1.*$/gm, "")
+        .replace(/!\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])/g, "")
+        .replace(/\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])/g, "$1")
+        .replace(/<[^>]+>/g, "")
+        .split("\n")
+        .map((line) => decodeEntities(line).replace(/^[\s>#*+-]+|[*`]+/g, "").replace(/\s+/g, " ").trim())
+        .filter((line) => line.split(" ").length >= 4 && !line.startsWith("|") && !line.startsWith("[!"));
+    return lines.join("\n").slice(0, MAX_DETAILS_LENGTH);
+}
+
+/** The start of a GitHub repo's README, or "" when there is none. */
+async function fetchReadme(url, timeoutMs) {
+    const [, owner, repo] = url.match(GITHUB_REPO_RE) || [];
+    if (!repo) return "";
+    try {
+        const response = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/HEAD/README.md`, {
+            signal: AbortSignal.timeout(timeoutMs),
+            cache: "no-store",
+        });
+        return response.ok ? readmeToText((await response.text()).slice(0, MAX_README_LENGTH)) : "";
+    } catch {
+        return "";
+    }
+}
+
 /** Returns page details, or null when the link is dead or not a public page. */
 export async function researchStory(url, timeoutMs = PAGE_TIMEOUT_MS) {
     if (!isPublicUrl(url)) return null;
 
+    const [page, details] = await Promise.all([fetchPage(url, timeoutMs), fetchReadme(url, timeoutMs)]);
+    return page && { ...page, details };
+}
+
+async function fetchPage(url, timeoutMs) {
     const nothing = { description: "", imageUrl: null, handle: null };
     try {
         const response = await fetch(url, {

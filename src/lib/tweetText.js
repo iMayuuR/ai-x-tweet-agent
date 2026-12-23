@@ -2,6 +2,7 @@
 // Rule of thumb: a tweet that fits on X is never rewritten.
 
 export const X_MAX_TWEET_LENGTH = 280;
+export const THREADS_MAX_LENGTH = 500;
 const X_URL_LENGTH = 23;
 
 const URL_GLOBAL_RE = /(?:https?:\/\/|www\.)\S+/gi;
@@ -62,6 +63,31 @@ export function getXWeightedLength(text) {
     }
 
     return total;
+}
+
+/** Length as Threads counts it: an emoji counts as its UTF-8 bytes, everything else as 1. */
+export function getThreadsLength(text) {
+    let total = 0;
+    for (const { segment } of graphemes.segment(typeof text === "string" ? text : "")) {
+        total += /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u.test(segment)
+            ? new TextEncoder().encode(segment).length
+            : segment.length;
+    }
+    return total;
+}
+
+/** Removes blank lines and spaces around line breaks, for the compact look on X. */
+export function compactLines(text) {
+    return (typeof text === "string" ? text : "").replace(/\s*[\r\n]\s*/g, "\n").trim();
+}
+
+/**
+ * The text to post on a platform. Tweets saved before each platform had its own text only
+ * have `text`, sometimes with blank lines, so X is always compacted here.
+ */
+export function getPlatformText(tweet, platform) {
+    const text = (typeof tweet === "string" ? tweet : tweet?.text) || "";
+    return platform === "threads" ? tweet?.threadsText || text : compactLines(text);
 }
 
 /** Shortens at a word boundary and marks the cut with an ellipsis. */

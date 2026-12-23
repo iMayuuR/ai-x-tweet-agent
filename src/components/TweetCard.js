@@ -1,13 +1,15 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { getXWeightedLength, X_MAX_TWEET_LENGTH } from "@/lib/tweetText";
+import {
+    getPlatformText, getThreadsLength, getXWeightedLength, THREADS_MAX_LENGTH, X_MAX_TWEET_LENGTH,
+} from "@/lib/tweetText";
 
 const PLATFORMS = {
     x: {
         name: 'X',
         icon: (props) => (
-            <svg {...props} viewBox="0 0 24 24" fill="currentColor" className="text-current">
+            <svg {...props} viewBox="0 0 24 24" fill="currentColor">
                 <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
             </svg>
         ),
@@ -21,7 +23,7 @@ const PLATFORMS = {
     instagram: {
         name: 'Instagram',
         icon: (props) => (
-            <svg {...props} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-current">
+            <svg {...props} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect>
                 <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path>
                 <line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line>
@@ -51,7 +53,7 @@ const PLATFORMS = {
     copy: {
         name: 'Copy',
         icon: (props) => (
-            <svg {...props} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" className="text-current">
+            <svg {...props} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
             </svg>
         ),
@@ -82,7 +84,8 @@ export default function TweetCard({
     const [showPlatformMenu, setShowPlatformMenu] = useState(false);
     const platformMenuRef = useRef(null);
 
-    const tweetText = typeof tweet === "string" ? tweet : tweet.text;
+    const [view, setView] = useState("x"); // Whose text the card shows and copies
+    const tweetText = getPlatformText(tweet, view);
     const sourceAge = typeof tweet === "object" ? tweet.sourceAge : "";
     const imageUrl = typeof tweet === "object" ? tweet.imageUrl : null;
 
@@ -96,8 +99,11 @@ export default function TweetCard({
 
     const rawCharCount = tweetText.length;
     const effectiveCharCount = coreCharCount(tweetText);
-    const xCharCount = getXWeightedLength(tweetText);
-    const isWarning = xCharCount > X_MAX_TWEET_LENGTH;
+    const charLimit = view === "x" ? X_MAX_TWEET_LENGTH : THREADS_MAX_LENGTH;
+    const charCount = view === "x" ? getXWeightedLength(tweetText) : getThreadsLength(tweetText);
+    const isWarning = charCount > charLimit;
+    // Posting to one platform also marks the card done, so keep the other one available.
+    const isLocked = isTweeted && postedTo.length === 0;
 
     function freshnessHoursLabel(value) {
         if (!value || typeof value !== "string") return "1h";
@@ -154,7 +160,7 @@ export default function TweetCard({
 
         try {
             if (onPostToPlatform) {
-                await onPostToPlatform(platform, tweetText, { index, date });
+                await onPostToPlatform(platform, getPlatformText(tweet, platform), { index, date });
             }
         } finally {
             setTimeout(() => setPostingToPlatform(null), 2000);
@@ -290,13 +296,31 @@ export default function TweetCard({
                             title={`Raw: ${rawCharCount} | Core: ${effectiveCharCount}`}
                             className={`text-xs font-mono ${isWarning ? "text-red-400 font-bold" : "text-slate-500"}`}
                         >
-                            {xCharCount}/{X_MAX_TWEET_LENGTH}
+                            {charCount}/{charLimit}
                         </span>
                     </div>
                 </div>
 
+                {/* Each platform has its own text */}
+                <div role="group" aria-label="Show the text for" className="flex gap-1 p-1 mb-4 bg-slate-900/50 rounded-lg">
+                    {["x", "threads"].map((key) => (
+                        <button
+                            key={key}
+                            type="button"
+                            aria-pressed={view === key}
+                            onClick={() => setView(key)}
+                            className={`flex-1 flex items-center justify-center gap-2 min-h-[44px] rounded-md text-xs font-bold transition-colors ${view === key
+                                ? "bg-slate-700 text-white"
+                                : "text-slate-400 hover:text-white"
+                                }`}
+                        >
+                            {PLATFORMS[key].icon({ className: "w-4 h-4" })}
+                            {PLATFORMS[key].name}
+                        </button>
+                    ))}
+                </div>
 
-                <p className="text-slate-200 text-[15px] leading-relaxed whitespace-pre-wrap font-medium flex-1">
+                <p className="text-slate-200 text-[15px] leading-relaxed whitespace-pre-wrap break-words font-medium flex-1 mb-4">
                     {renderTweetText(tweetText)}
                 </p>
 
@@ -336,7 +360,7 @@ export default function TweetCard({
                             <button
                                 key={platform.key}
                                 onClick={() => handlePlatformPost(platform.key)}
-                                disabled={postingToPlatform !== null || isTweeted}
+                                disabled={postingToPlatform !== null || isLocked}
                                 className={`p-2.5 rounded-lg transition-all duration-200 flex items-center gap-1 min-h-[44px] min-w-[44px] justify-center ${platform.alreadyPosted
                                     ? 'bg-green-500/10 text-green-400 border border-green-500/30'
                                     : postingToPlatform === platform.key

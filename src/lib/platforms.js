@@ -75,7 +75,7 @@ export function buildXWebIntent(text) {
 export function buildThreadsShareLink(text) {
   const encoded = encodeURIComponent(text);
   // Threads URL scheme to open composer
-  return `https://www.threads.net/intent/post?text=${encoded}`;
+  return `https://www.threads.com/intent/post?text=${encoded}`;
 }
 
 /**
