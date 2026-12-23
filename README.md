@@ -17,6 +17,8 @@ npm install
 ```env
 GEMINI_API_KEY=your_gemini_api_key
 AUTH_PASSWORD=your_secret_password
+# Optional: a GitHub token with no scopes, for a higher search limit when finding trending repos
+GITHUB_TOKEN=
 ```
 
 3. Run development server:

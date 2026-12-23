@@ -439,13 +439,15 @@ function buildToolSignalContext(items = []) {
         return timeA - timeB;
     });
 
-    const limited = sortedByTime.slice(0, 20);
+    // Breakouts keep their own order and go first; sorting by age alone would drop most of them.
+    const breakouts = items.filter((item) => item?.trending).slice(0, 16);
+    const limited = [...breakouts, ...sortedByTime.filter((item) => !item?.trending)].slice(0, 25);
     limited.forEach((item, index) => {
         const title = cleanSignalTitle(item?.title || "Untitled AI tool signal");
         const timeAgo = item?.timeAgo || "fresh";
         const source = item?.source || "Unknown";
         const url = item?.url || "";
-        contextParts.push(`${index + 1}. [${source}] ${title}${url ? ` | ${url}` : ""} | ${timeAgo}`);
+        contextParts.push(`${index + 1}. [${source}] ${title}${url ? ` | ${url}` : ""} | ${timeAgo}${item?.note ? ` | 🔥 HOT: ${item.note}` : ""}`);
     });
 
     return contextParts.join("\n");
@@ -1884,6 +1886,11 @@ async function requestTweets({
         "═══════════════════════════════════════",
         "",
         `You MUST generate ${TARGET_TWEETS} tweets. Each tweet about a DIFFERENT tool from the signal list.`,
+        "",
+        "🔥 HOT SIGNALS FIRST:",
+        "- Signals marked HOT are blowing up right now. Most of your tweets must be about them",
+        "- Use the numbers in the HOT note as proof, exactly as given. Never invent numbers",
+        "- If a HOT note says a repo is an open-source alternative to a product, make that the story",
         "",
         "🔍 DEEP RESEARCH PER TOOL:",
         "- Look at the description and URL in the signal - understand what the tool ACTUALLY does",
