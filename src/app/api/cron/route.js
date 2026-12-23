@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { generateTweets } from "@/lib/gemini";
 import { cacheTweets, cleanupOldTweets } from "@/lib/cache";
+import { safeEqual } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -8,6 +9,7 @@ export const maxDuration = 60;
 /**
  * GET /api/cron
  * Vercel Cron endpoint — called daily at 6:00 AM UTC.
+ * Requires CRON_SECRET, which Vercel sends as a Bearer token.
  * Generates fresh tweets and cleans up old cache files (>3 days).
  */
 export async function GET(request) {
@@ -15,7 +17,12 @@ export async function GET(request) {
         const authHeader = request.headers.get("authorization");
         const cronSecret = process.env.CRON_SECRET;
 
-        if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
+        if (!cronSecret) {
+            console.error("[CRON] CRON_SECRET is not set, so the daily run is refused");
+            return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+        }
+
+        if (!(await safeEqual(authHeader, `Bearer ${cronSecret}`))) {
             return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
         }
 
