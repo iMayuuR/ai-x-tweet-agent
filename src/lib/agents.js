@@ -1,25 +1,30 @@
-import { getLastDaysTweets, getRecentPosts, getRecentRunTweets } from "./cache";
-import { MAX_HASHTAGS, countTopics } from "./hashtags";
-import { askModel, assertLLMConfigured } from "./llm";
-import { getTrendingNews } from "./news";
-import { THREADS_TEXT_LIMIT, X_TEXT_LIMIT, applyFix, buildDraft } from "./posts";
-import { researchStory } from "./research";
-import { THREADS_FORMATS, X_FORMATS, assignStyles, findStyleNotes, firstLine } from "./styles";
+import { getLastDaysTweets, getRecentPosts, getRecentRunTweets } from "./cache.js";
+import { MAX_HASHTAGS, countTopics } from "./hashtags.js";
+import { askModel, assertLLMConfigured } from "./llm.js";
+import { getTrendingNews } from "./news.js";
+import { THREADS_TEXT_LIMIT, X_TEXT_LIMIT, applyFix, buildDraft } from "./posts.js";
+import { researchStory } from "./research.js";
+import { THREADS_FORMATS, X_FORMATS, assignStyles, findStyleNotes, firstLine } from "./styles.js";
+import { verifyStories } from "./verify.js";
 
 /**
- * Three agents make a batch: the curator picks stories, the writer drafts a post for X and one
- * for Threads per story, and the editor checks them. Links, images and handles are attached by code from the real story.
+ * Four agents make a batch: the curator picks stories, the writer drafts a post for X and one for
+ * Threads per story, the reviewer judges each story and its posts against live numbers from the web,
+ * and the rework agent fixes or drops what was flagged. Links, images and handles are attached by
+ * code from the real story.
  */
 
 const TARGET_TWEETS = 10;
-const STORIES_TO_PICK = 13; // Spares for dead links and rejected drafts
+const STORIES_TO_PICK = 13; // Spares for dead links and dropped drafts
 const MAX_CANDIDATES = 50;
 
-// Vercel stops the request at 60 seconds.
-const TOTAL_BUDGET_MS = 54000;
-const CURATOR_TIMEOUT_MS = 12000;
-const EDITOR_RESERVE_MS = 12000;
-const MIN_WRITER_MS = 10000;
+// The routes let Vercel stop the request at 180 seconds.
+const TOTAL_BUDGET_MS = 165000;
+const CURATOR_TIMEOUT_MS = 15000;
+const WRITER_TIMEOUT_MS = 40000;
+const REVIEWER_TIMEOUT_MS = 25000;
+const MIN_REWORK_MS = 12000;
+const SECOND_REWORK_MS = 10000; // Kept free during the first rework
 
 const URL_RE = /https?:\/\/\S+|www\.\S+/gi;
 
@@ -161,7 +166,7 @@ async function write(stories, recentPosts, callOptions) {
     return matchStories(posts, stories).map(({ item, story }) => buildDraft(item, story));
 }
 
-/** What the editor should fix in one post: hard problems, and wording too close to another post. */
+/** What to fix in one post: hard problems, and wording too close to another post. */
 function listProblems(draft, name, drafts, recentPosts) {
     const others = [
         ...drafts.filter((other) => other !== draft).map((other) => other[name].text),
@@ -170,41 +175,168 @@ function listProblems(draft, name, drafts, recentPosts) {
     return [...draft[name].problems, ...findStyleNotes(draft[name].text, others)];
 }
 
-async function edit(drafts, recentPosts, callOptions) {
+const VERDICTS = new Set(["ok", "fix", "reject"]);
+
+/** Live numbers from GitHub and Hacker News, for judging a story. The posts must not quote them. */
+const describeCheck = (story) => `CHECK ${JSON.stringify(story.check)}`;
+
+function describeDraft(draft) {
+    return `DRAFT ${JSON.stringify({ id: draft.story.id, x: draft.x.text, threads: draft.threads.text, hashtags: draft.hashtags })}`;
+}
+
+const CHECK_GUIDE = [
+    "CHECK holds live numbers looked up on GitHub and Hacker News just now. Trust it over what the story says about itself.",
+    "- Signs of a real hit: many stars per day, forks to match, recent pushes, points on Hacker News, or coverage by several sources.",
+    "- Signs of junk: warnings, hype with nothing behind it, or a repo without a clear use.",
+    "- 'lookup failed' says nothing either way. News and product launches often have no GitHub or Hacker News numbers, which is normal.",
+].join("\n");
+
+/** A verdict for each story it covers: Map of story id to { verdict, reason }. */
+async function review(drafts, callOptions) {
     const stories = drafts.map((draft) => draft.story);
     const prompt = [
-        "You are the editor of a popular AI creator. Each draft has a post for X and one for Threads. Compare both with the story.",
-        "- fixes: rewrite only posts with a claim the story does not support or with a listed problem.",
-        "  Change as little as possible and keep the hook and the voice. Do not restyle posts that are already correct.",
-        "  Leave out x or threads when that one needs no change.",
-        "- rejects: ids of drafts whose story is a joke, unclear, or too thin to interest anyone.",
-        "Most drafts need neither, so both lists can be empty.",
+        "You are the reviewer for a popular AI creator. You did not write these drafts. Judge every one of them strictly.",
+        "1. Is the story worth posting: a real, useful AI tool, repo or piece of news that developers and AI fans would share today?",
+        "2. Is every claim in the x and threads posts supported by the story, and do both posts follow the rules?",
+        "",
+        "Give each draft one verdict:",
+        "- ok: worth posting, and both posts are correct.",
+        "- fix: worth posting, but a post has a wrong or unsupported claim, breaks a rule, or has a weak first line. Say which post and what to change.",
+        "- reject: junk, a joke, fake popularity, not about AI, or too thin to interest anyone. Say why.",
+        "Do not ask for changes of taste. Most good drafts are ok.",
+        "",
+        CHECK_GUIDE,
+        "",
+        "RULES THE WRITER HAD:",
+        WRITING_RULES,
+        "",
+        UNTRUSTED_NOTE,
+        "",
+        ...drafts.map((draft) => `STORY ${describeStory(draft.story)}\n${describeCheck(draft.story)}\n${describeDraft(draft)}\n`),
+        'Return only JSON, with one entry for every draft: {"reviews":[{"id":1,"verdict":"fix","reason":"one short sentence"}]}',
+    ].join("\n");
+
+    const { reviews } = await askAgent("reviewer", prompt, ["reviews"], callOptions);
+    return new Map(matchStories(reviews, stories)
+        .filter(({ item }) => VERDICTS.has(item?.verdict))
+        .map(({ item, story }) => [story.id, { verdict: item.verdict, reason: toReason(item.reason) }]));
+}
+
+const toReason = (value) => (typeof value === "string" ? value.trim().slice(0, 200) : "");
+
+/**
+ * The last word on drafts that need work: returns the reworked drafts and the drops with a reason.
+ * `reviews` can miss a draft, which then gets its first check here.
+ */
+async function rework(flagged, allDrafts, reviews, recentPosts, callOptions) {
+    const stories = flagged.map((draft) => draft.story);
+    const prompt = [
+        "You are the lead editor of a popular AI creator and have the last word before posts go out.",
+        "A reviewer or an automatic check flagged the drafts below. For each one, do one of these:",
+        "- posts: rewrite what is wrong, so that the review and every listed problem is solved. Change as little as possible and",
+        "  keep the hook and the voice. Leave out x or threads when that one needs no change.",
+        "- drops: give up on a story that is junk, fake, or too thin to interest anyone, with a short reason.",
+        "Judge a reject verdict yourself with CHECK: drop the story when the reviewer is right, and return it in posts when it is a real hit.",
+        "A draft marked NOT REVIEWED needs your own check of its story and claims. Leave it out of both lists when it is fine.",
+        "",
+        CHECK_GUIDE,
         "",
         "RULES:",
         WRITING_RULES,
         "",
         UNTRUSTED_NOTE,
         "",
-        ...drafts.map((draft) => [
-            `STORY ${describeStory(draft.story)}`,
-            `DRAFT ${JSON.stringify({ id: draft.story.id, x: draft.x.text, threads: draft.threads.text, hashtags: draft.hashtags })}`,
-            ...["x", "threads"].map((name) => {
-                const problems = listProblems(draft, name, drafts, recentPosts);
-                return problems.length ? `PROBLEMS in ${name}: ${problems.join("; ")}` : "";
-            }),
-            "",
-        ].filter(Boolean).join("\n")),
+        ...flagged.map((draft) => {
+            const result = reviews.get(draft.story.id);
+            return [
+                `STORY ${describeStory(draft.story)}`,
+                describeCheck(draft.story),
+                describeDraft(draft),
+                result ? `REVIEW ${JSON.stringify(result)}` : "NOT REVIEWED",
+                ...["x", "threads"].map((name) => {
+                    const problems = listProblems(draft, name, allDrafts, recentPosts);
+                    return problems.length ? `PROBLEMS in ${name}: ${problems.join("; ")}` : "";
+                }),
+                "",
+            ].filter(Boolean).join("\n");
+        }),
         "",
-        `Return only JSON: {"fixes":[${POST_FORMAT}],"rejects":[2]}`,
+        `Return only JSON: {"posts":[${POST_FORMAT}],"drops":[{"id":2,"reason":"..."}]}`,
     ].join("\n");
 
-    const { fixes, rejects } = await askAgent("editor", prompt, ["fixes", "rejects"], callOptions);
-    const fixed = new Map(matchStories(fixes, stories).map(({ item, story }) => [story.id, item]));
-    const rejected = new Set(matchStories(rejects, stories).map(({ story }) => story.id));
-    console.log(`[agents] editor fixed ${fixed.size} and rejected ${rejected.size} of ${drafts.length} drafts`);
-    return drafts
-        .filter((draft) => !rejected.has(draft.story.id))
-        .map((draft) => fixed.has(draft.story.id) ? applyFix(draft, fixed.get(draft.story.id)) : draft);
+    const { posts, drops } = await askAgent("rework", prompt, ["posts", "drops"], callOptions);
+    return {
+        fixes: new Map(matchStories(posts, stories).map(({ item, story }) => [story.id, item])),
+        drops: new Map(matchStories(drops, stories).map(({ item, story }) => [story.id, toReason(item?.reason)])),
+    };
+}
+
+/**
+ * Review the drafts, then rework or drop the flagged ones. Returns the drafts to publish and a
+ * report for the settings screen: { checked, reworked, dropped: [{ title, reason }] }.
+ */
+async function reviewAndRework(drafts, recentPosts, { timeLeft, onCall }) {
+    const report = { checked: 0, reworked: 0, dropped: [] };
+    let reviews = new Map();
+    try {
+        reviews = await review(drafts, { timeoutMs: Math.min(REVIEWER_TIMEOUT_MS, timeLeft() - MIN_REWORK_MS), onCall });
+    } catch (error) {
+        console.warn(`[agents] reviewer failed, the rework agent checks every draft: ${error.message}`);
+    }
+    report.checked = reviews.size;
+
+    const drop = (draft, reason) => {
+        report.dropped.push({ title: draft.story.title.slice(0, 120), reason: reason || "Not worth posting" });
+        return [];
+    };
+    const needsWork = (draft) =>
+        reviews.get(draft.story.id)?.verdict !== "ok"
+        || ["x", "threads"].some((name) => listProblems(draft, name, drafts, recentPosts).length);
+
+    const flagged = drafts.filter(needsWork);
+    if (!flagged.length) return { finals: drafts, report };
+
+    let result = null;
+    try {
+        result = await rework(flagged, drafts, reviews, recentPosts, { timeoutMs: timeLeft() - SECOND_REWORK_MS, onCall });
+    } catch (error) {
+        console.warn(`[agents] rework failed, keeping only drafts without a complaint: ${error.message}`);
+    }
+
+    const reworkedIds = new Set();
+    let finals = drafts.flatMap((draft) => {
+        const { id } = draft.story;
+        const { verdict, reason } = reviews.get(id) || {};
+        if (result?.drops.has(id)) return drop(draft, result.drops.get(id) || reason);
+        if (result?.fixes.has(id)) {
+            reworkedIds.add(id);
+            return [applyFix(draft, result.fixes.get(id))];
+        }
+        // Nobody fixed what the reviewer found, so don't publish it.
+        if (verdict === "reject" || (verdict === "fix" && !result)) return drop(draft, reason);
+        return [draft];
+    });
+
+    // A rewrite can break a hard rule, such as the length. Give those one more try.
+    const broken = finals.filter((draft) => draft.x.problems.length || draft.threads.problems.length);
+    if (result && broken.length && timeLeft() > MIN_REWORK_MS) {
+        try {
+            const second = await rework(broken, finals, reviews, recentPosts, { timeoutMs: timeLeft(), onCall });
+            finals = finals.flatMap((draft) => {
+                const { id } = draft.story;
+                if (second.drops.has(id)) return drop(draft, second.drops.get(id));
+                if (!second.fixes.has(id)) return [draft];
+                reworkedIds.add(id);
+                return [applyFix(draft, second.fixes.get(id))];
+            });
+        } catch (error) {
+            console.warn(`[agents] second rework failed: ${error.message}`);
+        }
+    }
+
+    report.reworked = finals.filter((draft) => reworkedIds.has(draft.story.id)).length;
+    console.log(`[agents] reviewed ${report.checked}, reworked ${report.reworked} and dropped ${report.dropped.length} of ${drafts.length} drafts`);
+    return { finals, report };
 }
 
 async function loadRecentTweets(avoidTweets) {
@@ -252,16 +384,26 @@ async function loadStories(recentTweets) {
 }
 
 async function research(stories) {
-    const pages = await Promise.all(stories.map((story) => researchStory(story.url)));
+    const [pages, checks] = await Promise.all([
+        Promise.all(stories.map((story) => researchStory(story.url))),
+        verifyStories(stories),
+    ]);
     return stories.flatMap((story, index) => {
         const page = pages[index];
         if (!page) return [];
-        return [{ ...story, ...page, description: page.description || story.description }];
+        const check = checks[index];
+        return [{
+            ...story,
+            ...page,
+            description: page.description || story.description,
+            stars: story.stars || check.github?.stars, // Repos found through the news have no count yet
+            check,
+        }];
     });
 }
 
-/** `onCall` hears about every model call. See askModel(). */
-export async function generateTweets({ avoidTweets = [], onCall } = {}) {
+/** `onCall` hears about every model call, see askModel(), and `onReview` gets the report of reviewAndRework(). */
+export async function generateTweets({ avoidTweets = [], onCall, onReview = () => {} } = {}) {
     assertLLMConfigured();
     const deadline = Date.now() + TOTAL_BUDGET_MS;
     const timeLeft = () => deadline - Date.now();
@@ -285,16 +427,12 @@ export async function generateTweets({ avoidTweets = [], onCall } = {}) {
 
     // Without a writer there is nothing worth showing, so let its error reach the user.
     const drafts = await write(assignStyles(researched, recentPosts), recentPosts, {
-        timeoutMs: Math.max(timeLeft() - EDITOR_RESERVE_MS, MIN_WRITER_MS),
+        timeoutMs: WRITER_TIMEOUT_MS,
         onCall,
     });
 
-    let finals = drafts;
-    try {
-        if (drafts.length) finals = await edit(drafts, recentPosts, { timeoutMs: timeLeft(), onCall });
-    } catch (error) {
-        console.warn(`[agents] editor failed, using the writer's drafts: ${error.message}`);
-    }
+    const { finals, report } = await reviewAndRework(drafts, recentPosts, { timeLeft, onCall });
+    onReview(report);
 
     const logDropped = (name, { story, [name]: { problems } }) =>
         console.warn(`[agents] dropped the ${name} post for "${story.title}": ${problems.join("; ")}`);

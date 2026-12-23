@@ -6,11 +6,16 @@ import { recordGeneration } from "./stats";
 export async function runGeneration({ trigger, avoidTweets }) {
     const startedAt = Date.now();
     const calls = [];
-    const record = (outcome) => recordGeneration({ trigger, startedAt, calls, ...outcome });
+    let review = null;
+    const record = (outcome) => recordGeneration({ trigger, startedAt, calls, review, ...outcome });
 
     let cached;
     try {
-        const tweets = await generateTweets({ avoidTweets, onCall: (call) => calls.push(call) });
+        const tweets = await generateTweets({
+            avoidTweets,
+            onCall: (call) => calls.push(call),
+            onReview: (report) => { review = report; },
+        });
         cached = await cacheTweets(tweets);
     } catch (error) {
         await record({ postCount: 0, error: error.message });

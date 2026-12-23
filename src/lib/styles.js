@@ -150,7 +150,7 @@ export function firstLine(text) {
     return (text || "").split("\n")[0].trim();
 }
 
-/** Worn-out phrases, and openings shared with an earlier post. For the editor to fix; never a reason to drop a post. */
+/** Worn-out phrases, and openings shared with an earlier post. For the rework agent to fix; never a reason to drop a post. */
 export function findStyleNotes(text, otherTexts) {
     const notes = TIRED_PHRASES.flatMap((pattern) => {
         const match = text.match(pattern);

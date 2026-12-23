@@ -116,7 +116,7 @@ export function buildDraft(item, story) {
     };
 }
 
-/** Apply an editor's fix. Whatever the fix leaves out stays as it was. */
+/** Apply the rework agent's fix. Whatever the fix leaves out stays as it was. */
 export function applyFix(draft, fix) {
     return buildDraft({
         x: fix?.x || draft.x.text,

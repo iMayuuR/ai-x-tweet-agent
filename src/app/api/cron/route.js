@@ -4,7 +4,7 @@ import { runGeneration } from "@/lib/generation";
 import { safeEqual } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 180;
 
 /**
  * GET /api/cron
