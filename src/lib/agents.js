@@ -270,6 +270,12 @@ export async function generateTweets({ avoidTweets = [] } = {}) {
             threadsText: hasThreads ? draft.threads.post : null, // The app then offers the X post for Threads too
             sourceAge: draft.story.timeAgo,
             imageUrl: draft.story.imageUrl,
+            card: {
+                title: draft.story.title,
+                description: draft.story.description.slice(0, 200),
+                url: draft.story.url,
+                stars: draft.story.stars || null,
+            },
         };
     });
 }

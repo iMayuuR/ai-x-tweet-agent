@@ -38,6 +38,7 @@ function normalizeTweet(tweet) {
         posted: Boolean(tweet?.posted),
         postedTo: Array.isArray(tweet?.postedTo) ? tweet.postedTo : [],
         imageUrl: tweet?.imageUrl || null,
+        card: tweet?.card || null, // Facts for the drawn card, used when the link has no image
     };
 }
 
