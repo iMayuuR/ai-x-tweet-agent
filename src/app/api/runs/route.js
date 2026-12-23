@@ -5,7 +5,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * GET /api/runs
- * - ?list=true: list 24h saved runs metadata
+ * - ?list=true: list saved runs (last 7 days) metadata
  * - ?id=run_xxx: get specific saved run with tweets
  */
 export async function GET(request) {
