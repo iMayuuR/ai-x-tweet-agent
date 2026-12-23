@@ -169,7 +169,7 @@ export function parseTrendingPage(html = "", now = Date.now() / 1000) {
 
     return rows.flatMap((row) => {
         const path = row.match(/<h2[\s\S]*?href="\/([^"/]+\/[^"/]+)"/)?.[1];
-        const description = decodeHtml(row.match(/<p[^>]*>([\s\S]*?)<\/p>/)?.[1]);
+        const description = decodeHtml(row.match(/<p\b[^>]*>([\s\S]*?)<\/p>/)?.[1]);
         const total = toNumber(row.match(/\/stargazers"[^>]*>[\s\S]*?<\/svg>\s*([\d,]+)/)?.[1]);
         const today = toNumber(row.match(/([\d,]+)\s+stars? today/)?.[1]);
         if (!path || !description || !total) return [];
