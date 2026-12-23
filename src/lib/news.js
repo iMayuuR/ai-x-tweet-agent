@@ -1,5 +1,7 @@
-import { fetchFresh, parseFeedDate, selectFreshItems } from "./freshness";
-import { getBreakoutSignals } from "./trending";
+import { fetchFresh, parseFeedDate, selectFreshItems } from "./freshness.js";
+import { getBreakoutSignals } from "./trending.js";
+
+const NEWS_TIMEOUT_MS = 10000;
 
 /**
  * Calculate relative time string.
@@ -599,15 +601,15 @@ function parseAtomLink(entry) {
 /**
  * Fetch Show HN stories that often contain tool launches.
  */
-async function fetchHackerNews(limit = 25) {
+async function fetchHackerNews(limit = 25, signal) {
     try {
-        const topRes = await fetchFresh("https://hacker-news.firebaseio.com/v0/showstories.json");
+        const topRes = await fetchFresh("https://hacker-news.firebaseio.com/v0/showstories.json", { signal });
         const topIds = await topRes.json();
         const slice = topIds.slice(0, limit);
 
         const items = await Promise.all(
             slice.map((id) =>
-                fetchFresh(`https://hacker-news.firebaseio.com/v0/item/${id}.json`).then((response) => response.json())
+                fetchFresh(`https://hacker-news.firebaseio.com/v0/item/${id}.json`, { signal }).then((response) => response.json())
             )
         );
 
@@ -629,11 +631,11 @@ async function fetchHackerNews(limit = 25) {
 /**
  * Google News fallback if direct tool sources are sparse.
  */
-async function fetchGoogleNewsFallback(limit = 20) {
+async function fetchGoogleNewsFallback(limit = 20, signal) {
     try {
         const query = "new AI tool launched OR AI tool update OR Show HN AI tool";
         const url = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}+when:1d&hl=en-US&gl=US&ceid=US:en`;
-        const response = await fetchFresh(url);
+        const response = await fetchFresh(url, { signal });
         if (!response.ok) return [];
 
         const text = await response.text();
@@ -666,11 +668,12 @@ function newestFirst(items) {
     return items.sort((a, b) => b.timestamp - a.timestamp);
 }
 
-async function fetchCommunityRssToolSignals() {
+async function fetchCommunityRssToolSignals(signal) {
     const feeds = await Promise.all(
         COMMUNITY_RSS_SOURCES.map(async ({ source, url, limit }) => {
             try {
                 const response = await fetchFresh(url, {
+                    signal,
                     headers: {
                         "User-Agent": "ai-x-tweet-agent/1.0",
                         Accept: "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.8",
@@ -829,10 +832,12 @@ const SOURCE_WEIGHTS = {
  * Returns an empty array if nothing recent was found - the caller should handle this.
  */
 export async function getTrendingNews({ usedTexts = [] } = {}) {
+    // Shared by these requests, so one slow source can't use up the time Gemini needs.
+    const signal = AbortSignal.timeout(NEWS_TIMEOUT_MS);
     const [breakouts, hackerNews, communitySignals] = await Promise.all([
         getBreakoutSignals(),
-        fetchHackerNews(25),
-        fetchCommunityRssToolSignals(),
+        fetchHackerNews(25, signal),
+        fetchCommunityRssToolSignals(signal),
     ]);
 
     const allItems = [
@@ -852,7 +857,7 @@ export async function getTrendingNews({ usedTexts = [] } = {}) {
     const dayAgo = Date.now() / 1000 - 86400;
     if (selected.filter((item) => item.timestamp >= dayAgo).length < MIN_TODAY_ITEMS) {
         // A quiet day: ask Google News for the last 24h before settling for older stories.
-        selected = select([...allItems, ...(await fetchGoogleNewsFallback(20))]);
+        selected = select([...allItems, ...(await fetchGoogleNewsFallback(20, signal))]);
     }
 
     return diversifyBySource(selected).slice(0, 50);

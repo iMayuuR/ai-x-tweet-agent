@@ -87,8 +87,8 @@ GEMINI_API_KEY=your-gemini-api-key-here
 # Required: App Authentication Password
 AUTH_PASSWORD=your-secret-password
 
-# Optional: Custom Gemini Model (default: gemini-2.5-flash)
-# GEMINI_MODEL=gemini-2.5-flash`;
+# Optional: Custom Gemini Model (default: gemini-3.8-flash)
+# GEMINI_MODEL=gemini-3.8-flash`;
 
         navigator.clipboard.writeText(instructions).then(() => {
             alert("Environment configuration template copied to clipboard!");
@@ -172,8 +172,8 @@ AUTH_PASSWORD=your-secret-password
 GEMINI_API_KEY=your-gemini-api-key
 AUTH_PASSWORD=your-secret-password
 
-# Optional: Custom Gemini Model (default: gemini-2.5-flash)
-# GEMINI_MODEL=gemini-2.5-flash`}
+# Optional: Custom Gemini Model (default: gemini-3.8-flash)
+# GEMINI_MODEL=gemini-3.8-flash`}
                     </pre>
                 </div>
                 <p className="text-xs text-slate-500 mt-3">
