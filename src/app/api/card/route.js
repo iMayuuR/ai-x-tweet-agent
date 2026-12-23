@@ -9,8 +9,31 @@ function titleSize(title) {
     return title.length <= 75 ? 68 : 56;
 }
 
+/** Three designs, so that cards in one feed don't all look the same. */
+function getLook(look, accent) {
+    if (look === "solid") {
+        return {
+            frame: { backgroundColor: accent, backgroundImage: "linear-gradient(135deg, #ffffff40, #ffffff00)" },
+            label: "#0a0a0f", title: "#0a0a0f", text: "#1f2030", footer: "#1f2030", star: "#0a0a0f",
+        };
+    }
+    const dark = { label: accent, title: "#ffffff", text: "#b4b8c5", footer: "#8b90a0", star: "#facc15" };
+    if (look === "window") {
+        return { ...dark, dots: true, frame: { backgroundColor: "#11131c", border: `6px solid ${accent}` } };
+    }
+    return {
+        ...dark,
+        frame: {
+            backgroundColor: "#0a0a0f",
+            backgroundImage: `radial-gradient(circle at 100% 0%, ${accent}59 0%, ${accent}00 55%)`,
+            borderLeft: `16px solid ${accent}`,
+        },
+    };
+}
+
 export async function GET(request) {
-    const { title, label, description, host, stars, accent } = readCard(new URL(request.url).searchParams);
+    const { title, label, description, host, stars, accent, look } = readCard(new URL(request.url).searchParams);
+    const colors = getLook(look, accent);
 
     return new ImageResponse(
         (
@@ -22,13 +45,16 @@ export async function GET(request) {
                     flexDirection: "column",
                     justifyContent: "space-between",
                     padding: "64px 72px",
-                    color: "#ffffff",
-                    backgroundColor: "#0a0a0f",
-                    backgroundImage: `radial-gradient(circle at 100% 0%, ${accent}59 0%, ${accent}00 55%)`,
-                    borderLeft: `16px solid ${accent}`,
+                    color: colors.title,
+                    ...colors.frame,
                 }}
             >
-                <div style={{ display: "flex", fontSize: 34, color: accent }}>{label}</div>
+                <div style={{ display: "flex", alignItems: "center", fontSize: 34, color: colors.label }}>
+                    {colors.dots && ["#f87171", "#facc15", "#34d399"].map((dot) => (
+                        <div key={dot} style={{ width: 22, height: 22, borderRadius: 11, marginRight: 12, backgroundColor: dot }} />
+                    ))}
+                    <div style={{ display: "flex", marginLeft: colors.dots ? 16 : 0 }}>{label}</div>
+                </div>
 
                 <div style={{ display: "flex", flexDirection: "column" }}>
                     <div
@@ -43,17 +69,17 @@ export async function GET(request) {
                         {title}
                     </div>
                     {description && (
-                        <div style={{ display: "flex", marginTop: 28, fontSize: 34, lineHeight: 1.4, color: "#b4b8c5" }}>
+                        <div style={{ display: "flex", marginTop: 28, fontSize: 34, lineHeight: 1.4, color: colors.text }}>
                             {description}
                         </div>
                     )}
                 </div>
 
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 32, color: "#8b90a0" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 32, color: colors.footer }}>
                     <div style={{ display: "flex" }}>{host}</div>
                     {stars && (
-                        <div style={{ display: "flex", alignItems: "center", color: "#ffffff" }}>
-                            <svg width="36" height="36" viewBox="0 0 24 24" fill="#facc15" style={{ marginRight: 12 }}>
+                        <div style={{ display: "flex", alignItems: "center", color: colors.title }}>
+                            <svg width="36" height="36" viewBox="0 0 24 24" fill={colors.star} style={{ marginRight: 12 }}>
                                 <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z" />
                             </svg>
                             {`${stars} stars`}

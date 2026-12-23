@@ -1,8 +1,10 @@
-import { getLastDaysTweets, getRecentRunTweets } from "./cache";
+import { getLastDaysTweets, getRecentPosts, getRecentRunTweets } from "./cache";
+import { MAX_HASHTAGS, countTopics } from "./hashtags";
 import { askModel, assertLLMConfigured } from "./llm";
 import { getTrendingNews } from "./news";
-import { MAX_HASHTAGS, THREADS_TEXT_LIMIT, X_TEXT_LIMIT, applyFix, buildDraft } from "./posts";
+import { THREADS_TEXT_LIMIT, X_TEXT_LIMIT, applyFix, buildDraft } from "./posts";
 import { researchStory } from "./research";
+import { THREADS_FORMATS, X_FORMATS, assignStyles, findStyleNotes, firstLine } from "./styles";
 
 /**
  * Three agents make a batch: the curator picks stories, the writer drafts a post for X and one
@@ -70,6 +72,8 @@ function describeStory(story) {
         note: story.note,
         description: story.description || undefined,
         details: story.details || undefined,
+        format: story.style,
+        emoji: story.emoji,
     });
 }
 
@@ -98,6 +102,10 @@ async function curate(stories, recentTweets, callOptions) {
     return matchStories(picks, stories).map(({ story }) => story);
 }
 
+function listFormats(formats) {
+    return Object.entries(formats).map(([id, { guide }]) => `- ${id}: ${guide}`);
+}
+
 const WRITING_RULES = [
     "FACTS (both posts):",
     "- Use only facts from the story. Never invent numbers, features, quotes, prices or people.",
@@ -107,28 +115,33 @@ const WRITING_RULES = [
     "- Name the product or repo. No links, @handles or hashtags in the text. The app adds them.",
     "- No clichés such as 'game changer', 'JUST LAUNCHED', 'revolutionary' or 'Thoughts?'.",
     "",
-    `x: the post for X. At most ${X_TEXT_LIMIT} characters, compact and punchy.`,
-    "- Line 1 is the hook: a contrast, a surprising number, or what this replaces. Then 1 or 2 short lines with the payoff.",
-    "- Single line breaks only, no blank lines. At most 1 emoji.",
+    "VARIETY (both posts):",
+    "- Each story has a format for x and one for threads. Follow the guide of that format below. Never fall back to one favourite shape.",
+    "- Change the tone too: some posts dry, some warm, some blunt, some funny. No two posts may open with the same words.",
+    "- Use the story's own emoji once in each post, where it adds something. Not always at the end of line 1. No other emoji.",
+    "- Do not open with 'This is wild', 'Man.', 'Okay,' or 'Wow', and do not ask readers to like, follow or comment.",
     "",
-    `threads: the post for Threads. ${THREADS_TEXT_LIMIT - 130} to ${THREADS_TEXT_LIMIT} characters, told like a story to a friend.`,
-    "- It must not be the X post made longer. Write it fresh, in short paragraphs of 1 or 2 sentences with a blank line between them.",
-    "- Open with a short, human reaction or a scene, such as 'This is actually wild.', 'Man.', 'Okay, this one is clever.',",
-    "  'Someone just open-sourced...', 'I just found...' or 'I'm going to be honest with you.'. Never use the same opener twice in a batch.",
-    "- Then the pain people know, what this does about it, and one concrete detail that makes it feel real.",
+    `x: the post for X. ${X_TEXT_LIMIT - 65} to ${X_TEXT_LIMIT} characters.`,
+    "- 3 to 5 short lines with single line breaks and no blank lines.",
+    "- Line 1 must work alone in a fast feed: news, a number or a clear benefit. No question and no 'How' or 'Why' in line 1.",
+    "FORMATS for x:",
+    ...listFormats(X_FORMATS),
+    "",
+    `threads: the post for Threads. At most ${THREADS_TEXT_LIMIT} characters; the format gives the length.`,
+    "- It must not be the X post made longer. Write it fresh, with a blank line between paragraphs, in the voice of a person talking.",
     "- Even a small repo must sound worth opening right now. Get there by making its real benefit vivid, such as what it replaces,",
     "  what gets easier or what is free, never by exaggerating.",
-    "- For a tool with several features, 2 or 3 short lines starting with → work well.",
-    "- If the story gives a high star count, use it as proof. End on a strong line: a punchline, who needs it, or a specific question.",
-    "- Everyday words and contractions. No marketing language. At most 2 emojis, such as 🤯.",
+    "- Everyday words and contractions. No marketing language.",
+    "FORMATS for threads:",
+    ...listFormats(THREADS_FORMATS),
     "",
-    `hashtags: ${MAX_HASHTAGS} for X, best first. Mix popular ones people follow (AI, AIAgents, LLM, OpenSource, DevTools, ChatGPT, Claude)`,
-    "with the product's own name. Use only those that fit the story. The first one is also the topic on Threads.",
+    `hashtags: up to ${MAX_HASHTAGS - 2} that name this story, such as the product or its exact field. The app adds today's popular ones.`,
 ].join("\n");
 
 const POST_FORMAT = '{"id":1,"x":"...","threads":"...","hashtags":["AIAgents","OpenSource"]}';
 
-async function write(stories, callOptions) {
+async function write(stories, recentPosts, callOptions) {
+    const recentOpeners = recentPosts.slice(0, 20).map((post) => firstLine(post.threadsText || post.text));
     const prompt = [
         "You write for a popular AI creator. For each story below, write one post for X and one for Threads.",
         "",
@@ -140,6 +153,7 @@ async function write(stories, callOptions) {
         "STORIES (one JSON object per line):",
         ...stories.map(describeStory),
         "",
+        recentOpeners.length ? `OPENINGS ALREADY USED, do not repeat or imitate them:\n- ${recentOpeners.join("\n- ")}\n` : "",
         `Return only JSON: {"posts":[${POST_FORMAT}]}`,
     ].join("\n");
 
@@ -147,7 +161,16 @@ async function write(stories, callOptions) {
     return matchStories(posts, stories).map(({ item, story }) => buildDraft(item, story));
 }
 
-async function edit(drafts, callOptions) {
+/** What the editor should fix in one post: hard problems, and wording too close to another post. */
+function listProblems(draft, name, drafts, recentPosts) {
+    const others = [
+        ...drafts.filter((other) => other !== draft).map((other) => other[name].text),
+        ...recentPosts.map((post) => (name === "x" ? post.text : post.threadsText)),
+    ];
+    return [...draft[name].problems, ...findStyleNotes(draft[name].text, others)];
+}
+
+async function edit(drafts, recentPosts, callOptions) {
     const stories = drafts.map((draft) => draft.story);
     const prompt = [
         "You are the editor of a popular AI creator. Each draft has a post for X and one for Threads. Compare both with the story.",
@@ -165,7 +188,10 @@ async function edit(drafts, callOptions) {
         ...drafts.map((draft) => [
             `STORY ${describeStory(draft.story)}`,
             `DRAFT ${JSON.stringify({ id: draft.story.id, x: draft.x.text, threads: draft.threads.text, hashtags: draft.hashtags })}`,
-            ...["x", "threads"].map((name) => draft[name].problems.length ? `PROBLEMS in ${name}: ${draft[name].problems.join("; ")}` : ""),
+            ...["x", "threads"].map((name) => {
+                const problems = listProblems(draft, name, drafts, recentPosts);
+                return problems.length ? `PROBLEMS in ${name}: ${problems.join("; ")}` : "";
+            }),
             "",
         ].filter(Boolean).join("\n")),
         "",
@@ -191,6 +217,15 @@ async function loadRecentTweets(avoidTweets) {
     }
 }
 
+async function loadRecentPosts() {
+    try {
+        return await getRecentPosts();
+    } catch (error) {
+        console.error("Recent posts fetch failed:", error);
+        return [];
+    }
+}
+
 async function loadStories(recentTweets) {
     const postedUrls = new Set(recentTweets.flatMap((text) => text.match(URL_RE) || []));
     const signals = await getTrendingNews({ usedTexts: recentTweets });
@@ -212,7 +247,8 @@ async function loadStories(recentTweets) {
     if (!stories.length) {
         throw Object.assign(new Error("No new AI news found in the last 48 hours. Please try again later."), { status: 503 });
     }
-    return stories;
+    const topicCounts = countTopics(stories);
+    return stories.map((story) => ({ ...story, topicCounts }));
 }
 
 async function research(stories) {
@@ -230,7 +266,7 @@ export async function generateTweets({ avoidTweets = [], onCall } = {}) {
     const deadline = Date.now() + TOTAL_BUDGET_MS;
     const timeLeft = () => deadline - Date.now();
 
-    const recentTweets = await loadRecentTweets(avoidTweets);
+    const [recentTweets, recentPosts] = await Promise.all([loadRecentTweets(avoidTweets), loadRecentPosts()]);
     const stories = await loadStories(recentTweets);
 
     let picks = [];
@@ -248,14 +284,14 @@ export async function generateTweets({ avoidTweets = [], onCall } = {}) {
     if (!researched.length) throw new Error("None of the chosen stories has a working link. Try again.");
 
     // Without a writer there is nothing worth showing, so let its error reach the user.
-    const drafts = await write(researched, {
+    const drafts = await write(assignStyles(researched, recentPosts), recentPosts, {
         timeoutMs: Math.max(timeLeft() - EDITOR_RESERVE_MS, MIN_WRITER_MS),
         onCall,
     });
 
     let finals = drafts;
     try {
-        if (drafts.length) finals = await edit(drafts, { timeoutMs: timeLeft(), onCall });
+        if (drafts.length) finals = await edit(drafts, recentPosts, { timeoutMs: timeLeft(), onCall });
     } catch (error) {
         console.warn(`[agents] editor failed, using the writer's drafts: ${error.message}`);
     }
@@ -277,6 +313,7 @@ export async function generateTweets({ avoidTweets = [], onCall } = {}) {
             threadsText: hasThreads ? draft.threads.post : null, // The app then offers the X post for Threads too
             sourceAge: draft.story.timeAgo,
             imageUrl: draft.story.imageUrl,
+            style: draft.story.style,
             card: {
                 title: draft.story.title,
                 description: draft.story.description.slice(0, 200),

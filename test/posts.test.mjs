@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyFix, buildDraft, pickHashtags } from "../src/lib/posts.js";
+import { countTopics, pickHashtags } from "../src/lib/hashtags.js";
+import { applyFix, buildDraft } from "../src/lib/posts.js";
 import { buildThreadsShareLink, buildXWebIntent } from "../src/lib/platforms.js";
 import { articleToText, readmeToText } from "../src/lib/research.js";
 import { getThreadsLength, getXWeightedLength } from "../src/lib/tweetText.js";
@@ -30,7 +31,7 @@ test("one story gives a compact X post and a longer Threads post", () => {
     assert.deepEqual(threads.problems, []);
 
     assert.doesNotMatch(x.post, /\n\s*\n/);
-    assert.ok(x.post.endsWith(`${REPO.url}\n#LocalAI #OpenSource #ai #GitHub`));
+    assert.ok(x.post.endsWith(`${REPO.url}\n#LocalAI #OpenSource #AI #GitHub`));
     assert.ok(getXWeightedLength(x.post) <= 280);
 
     assert.ok(threads.post.startsWith("Man. Somebody finally fixed the downloads folder.\n\n"));
@@ -41,7 +42,21 @@ test("one story gives a compact X post and a longer Threads post", () => {
 test("hashtags are topped up, but never call a closed product open source", () => {
     const closed = { title: "Acme launches Filer", url: "https://acme.com/filer", description: "" };
     assert.deepEqual(pickHashtags(["OpenSource", "Filer"], closed), ["Filer", "AI"]);
-    assert.deepEqual(pickHashtags(undefined, REPO), ["OpenSource", "AI", "GitHub"]);
+    assert.deepEqual(pickHashtags(undefined, REPO), ["LocalAI", "OpenSource", "AI", "GitHub"]);
+});
+
+test("the busiest topic of the day comes first, and unrelated tags are dropped", () => {
+    const stories = ["New MCP server for agents", "Agents that book travel", "An agent for spreadsheets"]
+        .map((title) => ({ title, url: "https://a.com", description: "" }));
+    const story = { ...stories[0], topicCounts: countTopics(stories) };
+    assert.deepEqual(pickHashtags(["Bitcoin", "ChatGPT", "server"], story), ["AIAgents", "server", "MCP", "AI"]);
+});
+
+test("the Threads topic is a popular one, not a product name", () => {
+    const story = { ...REPO, title: "Acme launches Filer", url: "https://acme.com/filer", description: "Sorts files." };
+    const { x, threads } = buildDraft({ ...ITEM, hashtags: ["Filer"] }, story);
+    assert.ok(x.post.endsWith("#Filer #AI"));
+    assert.ok(threads.post.endsWith("#AI"));
 });
 
 test("hashtags are dropped before an X post gets too long", () => {

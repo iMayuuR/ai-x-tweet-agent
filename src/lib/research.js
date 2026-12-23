@@ -4,6 +4,9 @@
  */
 
 const PAGE_TIMEOUT_MS = 5000;
+const IMAGE_TIMEOUT_MS = 2500;
+const MIN_IMAGE_WIDTH = 300;
+const USER_AGENT = "Mozilla/5.0 (compatible; TweetAgent/1.0)";
 const MAX_HTML_LENGTH = 300000;
 const MAX_DETAILS_LENGTH = 900;
 const DEAD_STATUSES = new Set([404, 410]);
@@ -57,6 +60,25 @@ function readImage(meta, pageUrl) {
         return url.protocol === "https:" ? url.href : null;
     } catch {
         return null;
+    }
+}
+
+/** False when the preview would be missing or tiny on X and Threads, so that the post gets a card instead. */
+async function isUsableImage(imageUrl, meta, timeoutMs) {
+    const width = Number(meta["og:image:width"]);
+    if (width > 0 && width < MIN_IMAGE_WIDTH) return false;
+    try {
+        const response = await fetch(imageUrl, {
+            headers: { "User-Agent": USER_AGENT, Accept: "image/*" },
+            signal: AbortSignal.timeout(timeoutMs),
+            cache: "no-store",
+        });
+        await response.body?.cancel();
+        if (DEAD_STATUSES.has(response.status)) return false;
+        // A site that blocks this server can still show its image to people.
+        return !response.ok || /^(image\/|application\/octet-stream)/i.test(response.headers.get("content-type") || "image/");
+    } catch {
+        return true;
     }
 }
 
@@ -121,7 +143,7 @@ async function fetchPage(url, timeoutMs) {
     const nothing = { description: "", details: "", imageUrl: null, handle: null };
     try {
         const response = await fetch(url, {
-            headers: { "User-Agent": "Mozilla/5.0 (compatible; TweetAgent/1.0)", Accept: "text/html" },
+            headers: { "User-Agent": USER_AGENT, Accept: "text/html" },
             signal: AbortSignal.timeout(timeoutMs),
             cache: "no-store",
         });
@@ -131,11 +153,12 @@ async function fetchPage(url, timeoutMs) {
 
         const html = (await response.text()).slice(0, MAX_HTML_LENGTH);
         const meta = readMetaTags(html);
+        const imageUrl = readImage(meta, response.url || url);
         return {
             description: (meta["og:description"] || meta.description || "").slice(0, 600),
             // GitHub's own page text is menus and buttons, so only its README counts.
             details: /^https?:\/\/(www\.)?github\.com\//i.test(url) ? "" : articleToText(html),
-            imageUrl: readImage(meta, response.url || url),
+            imageUrl: imageUrl && isPublicUrl(imageUrl) && await isUsableImage(imageUrl, meta, IMAGE_TIMEOUT_MS) ? imageUrl : null,
             handle: readHandle(meta),
         };
     } catch {

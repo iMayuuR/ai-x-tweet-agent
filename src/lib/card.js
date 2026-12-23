@@ -8,6 +8,8 @@ const MAX_DESCRIPTION_LENGTH = 150;
 
 const ACCENTS = ["#38bdf8", "#a78bfa", "#34d399", "#fb923c", "#f472b6", "#facc15"];
 
+const LOOKS = ["glow", "solid", "window"];
+
 /** The card's font has no emoji. */
 function clean(value) {
     return String(value ?? "")
@@ -68,5 +70,6 @@ export function readCard(params) {
         host: host === "news.google.com" ? "" : host,
         stars: Number.isFinite(stars) && stars > 0 ? formatStars(stars) : "",
         accent: ACCENTS[seed % ACCENTS.length],
+        look: LOOKS[Math.floor(seed / ACCENTS.length) % LOOKS.length],
     };
 }

@@ -18,6 +18,20 @@ import SettingsView from "@/components/SettingsView";
 import { buildDeepLink } from "@/lib/platforms";
 import { getXWeightedLength } from "@/lib/tweetText";
 
+const COPY_WAIT_MS = 700; // Browsers block a new tab that opens too long after the click
+
+/** Puts the card on the clipboard. Answers false when the browser can't or takes too long. */
+async function copyCard(image) {
+    try {
+        const copy = navigator.clipboard.write([new ClipboardItem({ "image/png": image })]).then(() => true);
+        const timeout = new Promise((resolve) => setTimeout(() => resolve(false), COPY_WAIT_MS));
+        return await Promise.race([copy, timeout]);
+    } catch (error) {
+        console.warn("Card copy failed:", error);
+        return false;
+    }
+}
+
 export default function Home() {
     const [tweets, setTweets] = useState([]);
     const [tweetedStatus, setTweetedStatus] = useState([]);
@@ -205,15 +219,17 @@ export default function Home() {
     }
 
     // Post to platform - opens deep link directly, then marks as posted
-    async function handlePostToPlatform(platform, text, { index, date }) {
+    async function handlePostToPlatform(platform, text, { index, date, cardImage }) {
         // Set active feedback for this operation
-        setActiveFeedback({ index, platform, status: 'loading' });
+        setActiveFeedback({ index, platform, status: 'loading', message: cardImage ? 'Copying the image…' : 'Opening…' });
 
         try {
             // Build deep link URL directly on client (opens immediately, avoids popup blocker)
             const deepLinkUrl = buildDeepLink(platform, text);
 
-            // Open URL immediately in new tab (synchronous, triggered by user click)
+            // Copy first: the page can't use the clipboard once the new tab has the focus
+            const isCardCopied = cardImage ? await copyCard(cardImage) : false;
+
             if (deepLinkUrl) {
                 window.open(deepLinkUrl, '_blank', 'noopener,noreferrer');
             }
@@ -236,7 +252,7 @@ export default function Home() {
                 return { ...prev, [index]: updated };
             });
 
-            setActiveFeedback({ index, platform, status: 'success', message: `Opened ${platform}!` });
+            setActiveFeedback({ index, platform, status: 'success', message: isCardCopied ? 'Image copied. Paste it into your post.' : `Opened ${platform}!` });
         } catch (err) {
             console.error("Post failed:", err);
             setActiveFeedback({ index, platform, status: 'error', message: err.message });
