@@ -38,7 +38,7 @@ export async function GET(request) {
         console.error("[CRON] Failed:", error);
         return NextResponse.json(
             { success: false, error: error.message || "Cron job failed" },
-            { status: 500 }
+            { status: error.status || 500 }
         );
     }
 }
