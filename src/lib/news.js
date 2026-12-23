@@ -1,3 +1,6 @@
+import { fetchFresh, parseFeedDate, selectFreshItems } from "./freshness.js";
+import { getBreakoutSignals } from "./trending.js";
+
 const NEWS_TIMEOUT_MS = 10000;
 
 /**
@@ -481,6 +484,16 @@ const COMMUNITY_RSS_SOURCES = [
     { source: "ArsTechnica-AI", url: "https://feeds.arstechnica.com/arstechnica/ai", limit: 8 },
 ];
 
+const MIN_TODAY_ITEMS = 15;
+
+// Show HN covers every topic, so its posts must name AI themselves.
+const AI_TOPIC_RE = /\b(ai|a\.i\.|genai|llms?|gpt\S*|chatgpt|claude|codex|gemini|copilot|openai|anthropic|mistral|deepseek|qwen|llama|gemma|mcp|rag|agents?|agentic|chatbots?|diffusion|machine learning|neural|(frontier|language|vision|reasoning|local|open) models?)\b/i;
+
+function isRelevantNews({ title, source }) {
+    if (source === "HackerNews" && !AI_TOPIC_RE.test(title || "")) return false;
+    return isToolSignalTitle(title, source) || isIndustryNews(title, source);
+}
+
 function isToolSignalTitle(title, source = "") {
     const normalized = (title || "").toLowerCase();
     if (!normalized) return false;
@@ -586,64 +599,17 @@ function parseAtomLink(entry) {
 }
 
 /**
- * Fetch Product Hunt feed for very recent launches.
- */
-async function fetchProductHuntFeed(limit = 20, signal) {
-    try {
-        const response = await fetch("https://www.producthunt.com/feed", {
-            signal,
-            next: { revalidate: 900 },
-            headers: {
-                "User-Agent": "ai-x-tweet-agent/1.0",
-                Accept: "application/rss+xml, application/xml;q=0.9, */*;q=0.8",
-            },
-        });
-        if (!response.ok) return [];
-
-        const text = await response.text();
-        const items = parseRssItems(text);
-
-        return items.slice(0, limit).map((item) => {
-            const title = parseRssField(item, "title")
-                .replace("<![CDATA[", "")
-                .replace("]]>", "")
-                .trim();
-            const link = parseRssField(item, "link").trim();
-            const dateRaw = parseRssField(item, "pubDate");
-            const pubDate = dateRaw ? new Date(dateRaw).getTime() : Date.now();
-
-            return {
-                title,
-                url: link || "https://www.producthunt.com/",
-                source: "ProductHunt",
-                timeAgo: getTimeAgo(pubDate),
-                timestamp: Math.floor(pubDate / 1000),
-            };
-        });
-    } catch (error) {
-        console.error("ProductHunt feed error:", error);
-        return [];
-    }
-}
-
-/**
  * Fetch Show HN stories that often contain tool launches.
  */
 async function fetchHackerNews(limit = 25, signal) {
     try {
-        const topRes = await fetch("https://hacker-news.firebaseio.com/v0/showstories.json", {
-            signal,
-            next: { revalidate: 300 },
-        });
+        const topRes = await fetchFresh("https://hacker-news.firebaseio.com/v0/showstories.json", { signal });
         const topIds = await topRes.json();
         const slice = topIds.slice(0, limit);
 
         const items = await Promise.all(
             slice.map((id) =>
-                fetch(`https://hacker-news.firebaseio.com/v0/item/${id}.json`, {
-                    signal,
-                    next: { revalidate: 1800 },
-                }).then((response) => response.json())
+                fetchFresh(`https://hacker-news.firebaseio.com/v0/item/${id}.json`, { signal }).then((response) => response.json())
             )
         );
 
@@ -663,227 +629,13 @@ async function fetchHackerNews(limit = 25, signal) {
 }
 
 /**
- * Fetch top new Ask HN posts for AI tools discussions
- */
-async function fetchHackerNewsAsk(limit = 10, signal) {
-    try {
-        const askRes = await fetch("https://hacker-news.firebaseio.com/v0/askstories.json", {
-            signal,
-            next: { revalidate: 600 },
-        });
-        const askIds = await askRes.json();
-        const slice = askIds.slice(0, limit);
-
-        const items = await Promise.all(
-            slice.map((id) =>
-                fetch(`https://hacker-news.firebaseio.com/v0/item/${id}.json`, {
-                    signal,
-                    next: { revalidate: 1800 },
-                }).then((r) => r.json())
-            )
-        );
-
-        return items
-            .filter((item) => item && !item.deleted)
-            .map((item) => ({
-                title: `[AskHN] ${item.title}`,
-                url: `https://news.ycombinator.com/item?id=${item.id}`,
-                source: "HackerNews-Ask",
-                timeAgo: getTimeAgo(item.time),
-                timestamp: item.time,
-            }));
-    } catch (error) {
-        console.error("HackerNews Ask fetch error:", error);
-        return [];
-    }
-}
-
-/**
- * Fetch newly pushed AI repositories in last 24h from GitHub.
- */
-async function fetchGitHubAITools(limit = 20, signal) {
-    const results = [];
-    const now = new Date();
-    const last24hDate = new Date(now.getTime() - 86400000).toISOString().split('.')[0] + 'Z';
-    const last24h = Math.floor(now.getTime() / 1000) - 86400;
-
-    try {
-        const queries = [
-            `topic:ai pushed:>${last24hDate} stars:>=5 archived:false`,
-            `topic:machine-learning pushed:>${last24hDate} stars:>=5 archived:false`,
-            `topic:llm pushed:>${last24hDate} stars:>=3 archived:false`,
-            `topic:gpt pushed:>${last24hDate} stars:>=5 archived:false`,
-            `topic:ai-agent pushed:>${last24hDate} stars:>=3 archived:false`,
-            `topic:mcp pushed:>${last24hDate} stars:>=2 archived:false`,
-            `mcp-server pushed:>${last24hDate} stars:>=2 archived:false`,
-            `chrome-extension+ai pushed:>${last24hDate} stars:>=2 archived:false`,
-            `ai-tool pushed:>${last24hDate} stars:>=3 archived:false`,
-        ];
-
-        for (const query of queries.slice(0, 4)) {
-            try {
-                const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&sort=updated&order=desc&per_page=15`;
-                const response = await fetch(url, {
-                    signal,
-                    next: { revalidate: 900 },
-                    headers: {
-                        "User-Agent": "ai-x-tweet-agent/1.0",
-                        Accept: "application/vnd.github+json",
-                    },
-                });
-
-                if (response.ok) {
-                    const data = await response.json();
-                    const items = Array.isArray(data?.items) ? data.items : [];
-                    results.push(...items);
-                }
-            } catch (e) {
-                console.error("GitHub query error:", e);
-            }
-        }
-
-        const seen = new Set();
-        const deduped = results.filter(repo => {
-            if (seen.has(repo.full_name)) return false;
-            seen.add(repo.full_name);
-            return true;
-        });
-
-        return deduped.slice(0, limit).map((repo) => {
-            const updatedAt = new Date(repo.updated_at).getTime();
-            const description = repo.description ? ` - ${repo.description}` : "";
-            return {
-                title: `${repo.full_name}${description}`.trim(),
-                url: repo.html_url,
-                source: "GitHub",
-                timeAgo: getTimeAgo(updatedAt),
-                timestamp: Math.floor(updatedAt / 1000),
-                stars: repo.stargazers_count,
-            };
-        });
-    } catch (error) {
-        console.error("GitHub AI tools fetch error:", error);
-        return [];
-    }
-}
-
-/**
- * Fetch GitHub trending repos for AI category
- */
-async function fetchGitHubTrending(limit = 20, signal) {
-    const results = [];
-    const queries = [
-        "ai OR llm OR gpt OR chatbot created:>2024",
-        "machine-learning OR tensorflow OR pytorch created:>2024",
-        "openai OR anthropic OR gemini-api created:>2024",
-        "copilot OR code-assistant OR ai-coder created:>2024",
-        "mcp OR model-context-protocol created:>2024",
-        "chrome-extension AI OR browser-ai created:>2024",
-    ];
-
-    for (const query of queries.slice(0, 3)) {
-        try {
-            const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&sort=stars&order=desc&per_page=15`;
-            const response = await fetch(url, {
-                signal,
-                next: { revalidate: 1800 },
-                headers: {
-                    "User-Agent": "ai-x-tweet-agent/1.0",
-                    Accept: "application/vnd.github+json",
-                },
-            });
-
-            if (response.ok) {
-                const data = await response.json();
-                const items = Array.isArray(data?.items) ? data.items : [];
-                results.push(...items);
-            }
-        } catch (e) {
-            console.error("GitHub trending query error:", e);
-        }
-    }
-
-    const seen = new Set();
-    const deduped = results.filter(repo => {
-        if (seen.has(repo.full_name)) return false;
-        seen.add(repo.full_name);
-        return true;
-    });
-
-    return deduped.slice(0, limit).map((repo) => {
-        const createdAt = new Date(repo.created_at).getTime();
-        const updatedAt = new Date(repo.updated_at).getTime();
-        return {
-            title: `${repo.full_name} - ${repo.description || "AI tool"}`,
-            url: repo.html_url,
-            source: "GitHub-Trending",
-            timeAgo: getTimeAgo(updatedAt),
-            timestamp: Math.floor(updatedAt / 1000),
-            stars: repo.stargazers_count,
-        };
-    });
-}
-
-/**
- * Fetch newly created AI repos from last 7 days
- */
-async function fetchGitHubFreshRepos(limit = 20, signal) {
-    const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().split("T")[0];
-    const results = [];
-
-    const topics = ["ai", "llm", "gpt", "openai", "chatbot", "machine-learning", "ai-agent", "rag", "mcp", "chrome-extension"];
-
-    for (const topic of topics.slice(0, 4)) {
-        try {
-            const query = `topic:${topic} created:>=${oneDayAgo} stars:>5`;
-            const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&sort=created&order=desc&per_page=12`;
-            const response = await fetch(url, {
-                signal,
-                next: { revalidate: 3600 },
-                headers: {
-                    "User-Agent": "ai-x-tweet-agent/1.0",
-                    Accept: "application/vnd.github+json",
-                },
-            });
-
-            if (response.ok) {
-                const data = await response.json();
-                const items = Array.isArray(data?.items) ? data.items : [];
-                results.push(...items);
-            }
-        } catch (e) {
-            console.error("GitHub fresh repos error:", e);
-        }
-    }
-
-    const seen = new Set();
-    const deduped = results.filter(repo => {
-        if (seen.has(repo.full_name)) return false;
-        seen.add(repo.full_name);
-        return true;
-    });
-
-    return deduped.slice(0, limit).map((repo) => {
-        const createdAt = new Date(repo.created_at).getTime();
-        return {
-            title: `${repo.full_name} - ${repo.description || "New AI repo"}`,
-            url: repo.html_url,
-            source: "GitHub-Fresh",
-            timeAgo: getTimeAgo(createdAt),
-            timestamp: Math.floor(createdAt / 1000),
-            stars: repo.stargazers_count,
-        };
-    });
-}
-
-/**
  * Google News fallback if direct tool sources are sparse.
  */
-async function fetchGoogleNewsFallback(limit = 20) {
+async function fetchGoogleNewsFallback(limit = 20, signal) {
     try {
         const query = "new AI tool launched OR AI tool update OR Show HN AI tool";
         const url = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}+when:1d&hl=en-US&gl=US&ceid=US:en`;
-        const response = await fetch(url, { next: { revalidate: 3600 } });
+        const response = await fetchFresh(url, { signal });
         if (!response.ok) return [];
 
         const text = await response.text();
@@ -896,15 +648,14 @@ async function fetchGoogleNewsFallback(limit = 20) {
                 .replace("]]>", "")
                 .trim();
             const link = parseRssField(item, "link").trim();
-            const dateRaw = parseRssField(item, "pubDate");
-            const pubDate = dateRaw ? new Date(dateRaw).getTime() : Date.now();
+            const timestamp = parseFeedDate(parseRssField(item, "pubDate"));
 
             return {
                 title,
                 url: link || "#",
                 source: "GoogleNewsFallback",
-                timeAgo: getTimeAgo(pubDate),
-                timestamp: Math.floor(pubDate / 1000),
+                timeAgo: getTimeAgo(timestamp),
+                timestamp,
             };
         });
     } catch (error) {
@@ -913,13 +664,16 @@ async function fetchGoogleNewsFallback(limit = 20) {
     }
 }
 
+function newestFirst(items) {
+    return items.sort((a, b) => b.timestamp - a.timestamp);
+}
+
 async function fetchCommunityRssToolSignals(signal) {
     const feeds = await Promise.all(
         COMMUNITY_RSS_SOURCES.map(async ({ source, url, limit }) => {
             try {
-                const response = await fetch(url, {
+                const response = await fetchFresh(url, {
                     signal,
-                    next: { revalidate: 1800 },
                     headers: {
                         "User-Agent": "ai-x-tweet-agent/1.0",
                         Accept: "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.8",
@@ -932,36 +686,35 @@ async function fetchCommunityRssToolSignals(signal) {
                 const atomEntries = parseAtomEntries(text);
 
                 if (rssItems.length > 0) {
-                    return rssItems.slice(0, limit).map((item) => {
+                    return newestFirst(rssItems.map((item) => {
                         const title = sanitizeFeedText(parseRssField(item, "title"));
                         const link = sanitizeFeedText(parseRssField(item, "link"));
-                        const dateRaw = parseRssField(item, "pubDate") || parseRssField(item, "updated");
-                        const pubDate = dateRaw ? new Date(dateRaw).getTime() : 0;
+                        const timestamp = parseFeedDate(parseRssField(item, "pubDate") || parseRssField(item, "dc:date"));
 
                         return {
                             title,
                             url: link || "#",
                             source,
-                            timeAgo: pubDate ? getTimeAgo(pubDate) : "unknown",
-                            timestamp: pubDate ? Math.floor(pubDate / 1000) : 0,
+                            timeAgo: timestamp ? getTimeAgo(timestamp) : "unknown",
+                            timestamp,
                         };
-                    });
+                    })).slice(0, limit);
                 }
 
-                return atomEntries.slice(0, limit).map((entry) => {
+                return newestFirst(atomEntries.map((entry) => {
                     const title = sanitizeFeedText(parseRssField(entry, "title"));
                     const link = sanitizeFeedText(parseAtomLink(entry));
-                    const dateRaw = parseRssField(entry, "updated") || parseRssField(entry, "published");
-                    const pubDate = dateRaw ? new Date(dateRaw).getTime() : 0;
+                    // "updated" moves whenever an old post is edited, so it is only a last resort.
+                    const timestamp = parseFeedDate(parseRssField(entry, "published") || parseRssField(entry, "updated"));
 
                     return {
                         title,
                         url: link || "#",
                         source,
-                        timeAgo: pubDate ? getTimeAgo(pubDate) : "unknown",
-                        timestamp: pubDate ? Math.floor(pubDate / 1000) : 0,
+                        timeAgo: timestamp ? getTimeAgo(timestamp) : "unknown",
+                        timestamp,
                     };
-                });
+                })).slice(0, limit);
             } catch (error) {
                 console.error(`Community source fetch error (${source}):`, error);
                 return [];
@@ -972,29 +725,9 @@ async function fetchCommunityRssToolSignals(signal) {
     return feeds.flat();
 }
 
-function dedupeByTitleAndUrl(items = []) {
-    const unique = [];
-    const seen = new Set();
-
-    for (const item of items) {
-        const key = `${(item.title || "").toLowerCase().replace(/[^a-z0-9]/g, "")}|${(item.url || "").toLowerCase()}`;
-        if (!seen.has(key)) {
-            seen.add(key);
-            unique.push(item);
-        }
-    }
-
-    return unique;
-}
-
 function diversifyBySource(items = []) {
     const caps = {
-        GitHub: 10,
-        "GitHub-Fresh": 8,
-        "GitHub-Trending": 8,
         HackerNews: 10,
-        "HackerNews-Ask": 5,
-        ProductHunt: 15,
         "Devto-AI": 8,
         "Devto-ML": 7,
         "Devto-GPT": 5,
@@ -1040,6 +773,10 @@ function diversifyBySource(items = []) {
     const counts = {};
 
     for (const item of items) {
+        if (item.trending) {
+            picked.push(item);
+            continue;
+        }
         const source = item.source || "Unknown";
         const cap = caps[source] || 6;
         const current = counts[source] || 0;
@@ -1051,138 +788,77 @@ function diversifyBySource(items = []) {
     return picked;
 }
 
-function prioritizeSources(items = []) {
-    const sourceWeight = {
-        ProductHunt: 100,
-        GitHub: 84,
-        HackerNews: 92,
-        "Reddit-LocalLLaMA": 88,
-        "Reddit-ChatGPT": 86,
-        "Reddit-StableDiffusion": 86,
-        "Reddit-AI": 82,
-        "Reddit-AITools": 88,
-        "Reddit-AIAgents": 88,
-        "Reddit-MCP": 90,
-        "Reddit-ClaudeAI": 82,
-        "Reddit-OpenAI": 82,
-        "Reddit-MachineLearning": 78,
-        "Medium-AITools": 84,
-        "Medium-AIAgents": 84,
-        "Medium-LLM": 82,
-        "Medium-GenAI": 80,
-        "Medium-MCP": 86,
-        "Medium-AICoding": 82,
-        "Devto-AI": 80,
-        "Devto-ML": 78,
-        "Devto-AITools": 84,
-        "Devto-MCP": 86,
-        "Devto-GPT": 76,
-        "OpenAI-News": 72,
-        "GoogleAI-Blog": 72,
-        "Anthropic-News": 72,
-        "Mistral-Blog": 74,
-        "DeepSeek-Blog": 76,
-        "HuggingFace-Blog": 72,
-        TowardsDataScience: 68,
-        AnalyticsVidhya: 66,
-        "VentureBeat-AI": 60,
-        "TheVerge-AI": 58,
-        "TechCrunch-AI": 56,
-        "ArsTechnica-AI": 54,
-        GoogleNewsFallback: 40,
-    };
-
-    return [...items].sort((a, b) => {
-        const weightDiff = (sourceWeight[b.source] || 50) - (sourceWeight[a.source] || 50);
-        if (weightDiff !== 0) return weightDiff;
-        return (b.timestamp || 0) - (a.timestamp || 0);
-    });
-}
+// Labs and the tech press lead: their news is what people share.
+const SOURCE_WEIGHTS = {
+    HackerNews: 92,
+    "Reddit-LocalLLaMA": 88,
+    "Reddit-ChatGPT": 86,
+    "Reddit-StableDiffusion": 86,
+    "Reddit-AI": 82,
+    "Reddit-AITools": 88,
+    "Reddit-AIAgents": 88,
+    "Reddit-MCP": 90,
+    "Reddit-ClaudeAI": 82,
+    "Reddit-OpenAI": 82,
+    "Reddit-MachineLearning": 78,
+    "Medium-AITools": 84,
+    "Medium-AIAgents": 84,
+    "Medium-LLM": 82,
+    "Medium-GenAI": 80,
+    "Medium-MCP": 86,
+    "Medium-AICoding": 82,
+    "Devto-AI": 80,
+    "Devto-ML": 78,
+    "Devto-AITools": 84,
+    "Devto-MCP": 86,
+    "Devto-GPT": 76,
+    "OpenAI-News": 100,
+    "GoogleAI-Blog": 98,
+    "Anthropic-News": 100,
+    "Mistral-Blog": 96,
+    "DeepSeek-Blog": 98,
+    "HuggingFace-Blog": 88,
+    TowardsDataScience: 68,
+    AnalyticsVidhya: 66,
+    "VentureBeat-AI": 86,
+    "TheVerge-AI": 90,
+    "TechCrunch-AI": 90,
+    "ArsTechnica-AI": 86,
+    GoogleNewsFallback: 40,
+};
 
 /**
- * Return 24h AI tool launches/updates focused feed.
- * Returns empty array if no fresh content - caller should handle this.
+ * Return today's AI launches and news, best first, without stories covered in `usedTexts`.
+ * Returns an empty array if nothing recent was found - the caller should handle this.
  */
-export async function getTrendingNews() {
-    // Shared by every request below, so one slow source can't use up the time Gemini needs.
+export async function getTrendingNews({ usedTexts = [] } = {}) {
+    // Shared by these requests, so one slow source can't use up the time Gemini needs.
     const signal = AbortSignal.timeout(NEWS_TIMEOUT_MS);
-    const [productHunt, hackerNews, hackerAsk, githubSignals, githubTrending, githubFresh, communitySignals] = await Promise.all([
-        fetchProductHuntFeed(20, signal),
+    const [breakouts, hackerNews, communitySignals] = await Promise.all([
+        getBreakoutSignals(),
         fetchHackerNews(25, signal),
-        fetchHackerNewsAsk(10, signal),
-        fetchGitHubAITools(25, signal),
-        fetchGitHubTrending(20, signal),
-        fetchGitHubFreshRepos(20, signal),
         fetchCommunityRssToolSignals(signal),
     ]);
 
-    const now = Date.now() / 1000;
-    const last24h = now - 86400;
-    const last48h = now - 172800;
-    const last72h = now - 259200;
-
     const allItems = [
-        ...productHunt,
+        ...breakouts,
         ...hackerNews,
-        ...hackerAsk,
-        ...githubSignals,
-        ...githubTrending,
-        ...githubFresh,
         ...communitySignals,
     ];
 
-    // Phase 1: Tool signals (24h)
-    let freshSignals = allItems
-        .filter((item) => item.timestamp >= last24h)
-        .filter((item) => isToolSignalTitle(item.title, item.source))
-        .sort((a, b) => b.timestamp - a.timestamp);
+    const select = (items) =>
+        selectFreshItems(items, {
+            usedTexts,
+            isRelevant: isRelevantNews,
+            sourceWeight: (source) => SOURCE_WEIGHTS[source] || 50,
+        });
 
-    // Phase 2: Industry news (acquisitions, model releases, regulations) — also in 24h
-    let industryNews = allItems
-        .filter((item) => item.timestamp >= last24h)
-        .filter((item) => isIndustryNews(item.title, item.source))
-        .sort((a, b) => b.timestamp - a.timestamp);
-
-    // Phase 3: Fallback to 48h/72h if both empty
-    if (freshSignals.length === 0 && industryNews.length === 0) {
-        freshSignals = allItems
-            .filter((item) => item.timestamp >= last48h)
-            .filter((item) => isToolSignalTitle(item.title, item.source))
-            .sort((a, b) => b.timestamp - a.timestamp);
-
-        industryNews = allItems
-            .filter((item) => item.timestamp >= last48h)
-            .filter((item) => isIndustryNews(item.title, item.source))
-            .sort((a, b) => b.timestamp - a.timestamp);
+    let selected = select(allItems);
+    const dayAgo = Date.now() / 1000 - 86400;
+    if (selected.filter((item) => item.timestamp >= dayAgo).length < MIN_TODAY_ITEMS) {
+        // A quiet day: ask Google News for the last 24h before settling for older stories.
+        selected = select([...allItems, ...(await fetchGoogleNewsFallback(20, signal))]);
     }
 
-    if (freshSignals.length === 0 && industryNews.length === 0) {
-        freshSignals = allItems
-            .filter((item) => item.timestamp >= last72h)
-            .filter((item) => isToolSignalTitle(item.title, item.source))
-            .sort((a, b) => b.timestamp - a.timestamp);
-
-        industryNews = allItems
-            .filter((item) => item.timestamp >= last72h)
-            .filter((item) => isIndustryNews(item.title, item.source))
-            .sort((a, b) => b.timestamp - a.timestamp);
-    }
-
-    // Phase 4: Last resort — any signals
-    if (freshSignals.length === 0 && industryNews.length === 0) {
-        freshSignals = allItems
-            .filter((item) => item.timestamp >= last72h)
-            .sort((a, b) => b.timestamp - a.timestamp);
-    }
-
-    const merged = [...freshSignals, ...industryNews];
-    let combined = dedupeByTitleAndUrl(merged);
-
-    if (combined.length > 0) {
-        const prioritized = prioritizeSources(combined);
-        const diversified = diversifyBySource(prioritized);
-        return diversified.slice(0, 50);
-    }
-
-    return [];
+    return diversifyBySource(selected).slice(0, 50);
 }
