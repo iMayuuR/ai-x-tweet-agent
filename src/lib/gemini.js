@@ -1,20 +1,12 @@
-import { getLastDaysTweets, getRecentRunTweets } from "./cache";
-import { getTrendingNews } from "./news";
+import { getLastDaysTweets, getRecentRunTweets } from "./cache.js";
+import { getTrendingNews } from "./news.js";
+import { X_MAX_TWEET_LENGTH, hardenTweetText, shortenAtWord, validateTweetText } from "./tweetText.js";
 
 const MODEL_NAME = process.env.GEMINI_MODEL || "gemini-2.5-flash"; // Deployed
 
 const TARGET_TWEETS = 10;
-const MAX_TWEET_LENGTH = 268;
-const MAX_RAW_TWEET_LENGTH = 420;
-const X_MAX_TWEET_LENGTH = 280;
-const X_URL_LENGTH = 23;
-const TARGET_X_MIN = 260;
-const TARGET_X_MAX = 268;
-const MIN_BODY_CORE_LENGTH = 210;
-const TARGET_BODY_CORE_LENGTH = 235;
-const MIN_HASHTAGS = 1;
-const MAX_HASHTAGS = 2;
 const MAX_MODEL_ATTEMPTS = 4;
+const MAX_SIGNAL_TITLE_LENGTH = 170;
 const HISTORY_TWEET_LIMIT = 30;
 const DUPLICATE_JACCARD_THRESHOLD = 0.56;
 
@@ -39,20 +31,6 @@ const EXPERT_HOOK_WORDS = [
     "FRESH", "LATEST", "NEW", "JUST", "DROPPED", "SPOTTED", "FOUND",
     "INSIGHT", "SPOTLIGHT", "HOTDROP", "BREAKOUT", "POWERMOVE", "BUILDER", "LAUNCH"
 ];
-const LENGTH_FILLERS = [
-    "Built for creators shipping faster every day.",
-    "Worth testing if you build with AI daily.",
-    "Great fit for founders, devs, and marketers.",
-    "This workflow saves serious time in real projects.",
-];
-
-const MICRO_FILLERS = [
-    "Practical edge for daily AI builders.",
-    "Fast setup and immediate output quality.",
-    "Easy to test and deploy in real workflows.",
-    "Strong momentum from early power users.",
-];
-
 const ENGAGEMENT_LINES = [
     "This one feels like a serious edge for builders who move fast.",
     "If you create daily, this can instantly raise your execution speed.",
@@ -72,24 +50,6 @@ const TOOL_FALLBACK_CONTEXT = [
     "elevenlabs.io",
     "huggingface.co",
 ].join(", ");
-
-const NEWSY_PATTERNS = [
-    /\bbreaking\b/i,
-    /\bheadline\b/i,
-    /\breported?\b/i,
-    /\baccording to\b/i,
-    /\bnews\b/i,
-    /\bpress release\b/i,
-    /\bjournalists?\b/i,
-    /\bmedia\b/i,
-    /\bannounced?\b/i,
-];
-
-const ONE_WORD_PREFIX_RE = /^[A-Z][A-Z0-9]{2,16}:/;
-const URL_RE = /https?:\/\/\S+|www\.\S+/i;
-const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u2600-\u27BF]/u;
-const EMOJI_GLOBAL_RE = /[\u{1F300}-\u{1FAFF}\u2600-\u27BF]/gu;
-const FRAGMENT_END_RE = /\b(and|or|with|for|to|in|on|at|from|by|of|is|are|was|were|immediate|setup|output|fast|strong|practical|daily|today|now)\b$/i;
 
 const TOOL_LIBRARY = [
     { name: "ChatGPT", handle: "@OpenAI", link: "https://chatgpt.com", audience: "founders and PMs", useCase: "draft product specs and user stories in minutes", capability: "turn rough notes into clean drafts and action plans", hashtag: "#ChatGPT", category: "llm-chat" },
@@ -498,302 +458,6 @@ function parseTweetsFromContent(content) {
     return parsed.tweets;
 }
 
-function countHashtags(text) {
-    const tags = text.match(/#[a-z0-9_]+/gi);
-    return tags ? tags.length : 0;
-}
-
-function countMentions(text) {
-    const mentions = text.match(/@[a-z0-9_]+/gi);
-    return mentions ? mentions.length : 0;
-}
-
-function hasEmoji(text) {
-    return EMOJI_RE.test(text || "");
-}
-
-function getCoreTweetLength(text) {
-    const value = typeof text === "string" ? text : "";
-    if (!value) return 0;
-
-    const withoutPrefix = value.replace(/^[A-Z][A-Z0-9]{2,16}:\s*/i, "");
-    const withoutTags = withoutPrefix.replace(/#[a-z0-9_]+/gi, " ");
-    const withoutEmoji = withoutTags.replace(EMOJI_GLOBAL_RE, "");
-    return withoutEmoji.replace(/\s+/g, " ").trim().length;
-}
-
-function extractUrls(text) {
-    return (text || "").match(/https?:\/\/\S+|www\.\S+/gi) || [];
-}
-
-function getXWeightedLength(text) {
-    const value = typeof text === "string" ? text : "";
-    if (!value) return 0;
-
-    const matches = [...value.matchAll(/https?:\/\/\S+|www\.\S+/gi)];
-    if (!matches.length) return Array.from(value).length;
-
-    let total = 0;
-    let cursor = 0;
-
-    for (const match of matches) {
-        const start = match.index ?? 0;
-        const token = match[0] || "";
-        const end = start + token.length;
-
-        if (start > cursor) {
-            total += Array.from(value.slice(cursor, start)).length;
-        }
-
-        total += X_URL_LENGTH;
-        cursor = end;
-    }
-
-    if (cursor < value.length) {
-        total += Array.from(value.slice(cursor)).length;
-    }
-
-    return total;
-}
-
-function normalizeUrlToken(token) {
-    return (token || "").replace(/[),.!?;:]+$/g, "").trim();
-}
-
-function isLikelyValidUrlToken(token) {
-    const raw = normalizeUrlToken(token);
-    if (!raw) return false;
-
-    const withProtocol = raw.startsWith("www.") ? `https://${raw}` : raw;
-    try {
-        const parsed = new URL(withProtocol);
-        const host = (parsed.hostname || "").toLowerCase();
-        if (!host || !host.includes(".") || host.endsWith(".")) return false;
-        if (!/[a-z]/i.test(host)) return false;
-        return true;
-    } catch {
-        return false;
-    }
-}
-
-function hasValidUrl(text) {
-    const urls = extractUrls(text);
-    return urls.some((url) => isLikelyValidUrlToken(url));
-}
-
-function stripBrokenUrlTokens(text) {
-    const tokens = (text || "").split(/\s+/).filter(Boolean);
-    const filtered = [];
-
-    for (const token of tokens) {
-        if (/^(https?:\/\/|www\.)/i.test(token) && !isLikelyValidUrlToken(token)) {
-            continue;
-        }
-        filtered.push(token);
-    }
-
-    return filtered.join(" ").replace(/\s+/g, " ").trim();
-}
-
-function ensureCleanEnding(text) {
-    let output = (text || "").replace(/\s+/g, " ").trim();
-    output = stripBrokenUrlTokens(output);
-    output = output.replace(/\s+(#\w+)$/g, " $1").trim();
-
-    const lastWord = output.split(/\s+/).pop() || "";
-    const endsWithAllowed =
-        /[.!?]$/.test(output) ||
-        /#[a-z0-9_]+$/i.test(output) ||
-        /@[a-z0-9_]+$/i.test(output) ||
-        /(?:https?:\/\/\S+|www\.\S+)$/i.test(output);
-
-    if (endsWithAllowed) return output;
-
-    output = output.replace(/[,:;]+$/g, "").trim();
-    output = output.replace(FRAGMENT_END_RE, "").trim();
-
-    // GUARDRAIL: detect and remove mid-word truncation fragments at the end
-    const COMMON_FRAGMENT_ENDINGS = /\b(amaz|build|consid|disapp|env|exp|impl|inst|introd|man|opt|op|orig|overw|post|prob|quest|resp|sens|shor|solv|spec|strat|surpr|temp|trad|unexp|upgr|val|wond|y)$/i;
-    if (COMMON_FRAGMENT_ENDINGS.test(output)) {
-        const lastSpace = output.lastIndexOf(" ");
-        if (lastSpace > 0) {
-            const withoutLastWord = output.slice(0, lastSpace).trim();
-            if (withoutLastWord.length > 20) {
-                output = withoutLastWord;
-                output = output.replace(/[,:;]+$/g, "").trim();
-                output = output.replace(FRAGMENT_END_RE, "").trim();
-            }
-        }
-    }
-
-    const recheckAllowed =
-        /[.!?]$/.test(output) ||
-        /#[a-z0-9_]+$/i.test(output) ||
-        /@[a-z0-9_]+$/i.test(output) ||
-        /(?:https?:\/\/\S+|www\.\S+)$/i.test(output);
-
-    if (recheckAllowed) return output;
-
-    if (output.length < MAX_RAW_TWEET_LENGTH) {
-        return `${output}.`.trim();
-    }
-
-    const cutAt = output.lastIndexOf(" ");
-    if (cutAt > 0) {
-        const shorter = output.slice(0, cutAt).trim();
-        if (!shorter) return output;
-        if (/[.!?]$/.test(shorter)) return shorter;
-        if (shorter.length < MAX_RAW_TWEET_LENGTH) return `${shorter}.`;
-        return shorter;
-    }
-
-    return output;
-}
-
-function fitToXLimit(text, seed = 0, maxWeighted = TARGET_X_MAX) {
-    let output = (text || "").replace(/\s+/g, " ").trim();
-    if (!output) return output;
-
-    const removablePhrases = [...ENGAGEMENT_LINES, ...LENGTH_FILLERS, ...MICRO_FILLERS];
-
-    for (let guard = 0; guard < 220 && getXWeightedLength(output) > maxWeighted; guard += 1) {
-        const tags = output.match(/#[a-z0-9_]+/gi) || [];
-        if (tags.length > MIN_HASHTAGS) {
-            const tagToDrop = tags[tags.length - 1];
-            const idx = output.lastIndexOf(tagToDrop);
-            if (idx >= 0) {
-                output = `${output.slice(0, idx)} ${output.slice(idx + tagToDrop.length)}`
-                    .replace(/\s+/g, " ")
-                    .trim();
-                continue;
-            }
-        }
-
-        let removedPhrase = false;
-        for (const phrase of removablePhrases) {
-            const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-            const re = new RegExp(`\\s*${escaped}\\s*`, "i");
-            if (re.test(output)) {
-                output = output.replace(re, " ").replace(/\s+/g, " ").trim();
-                removedPhrase = true;
-                break;
-            }
-        }
-        if (removedPhrase) continue;
-
-        const linkMatch = output.match(URL_RE);
-        const linkIdx = linkMatch && typeof linkMatch.index === "number" ? linkMatch.index : -1;
-        if (linkIdx > 0) {
-            const head = output.slice(0, linkIdx).trim();
-            const tail = output.slice(linkIdx).trim();
-            const words = head.split(/\s+/).filter(Boolean);
-            if (words.length > 8) {
-                const dropAt = Math.max(3, words.length - 6);
-                words.splice(dropAt, 1);
-                output = `${words.join(" ")} ${tail}`.replace(/\s+/g, " ").trim();
-                continue;
-            }
-        }
-
-        const words = output.split(/\s+/).filter(Boolean);
-        if (words.length <= 8) break;
-
-        let dropIndex = words.length - 1;
-        while (
-            dropIndex > 0 &&
-            (/^#/.test(words[dropIndex]) ||
-                /^(https?:\/\/|www\.)/i.test(words[dropIndex]) ||
-                /^@\w+/.test(words[dropIndex]))
-        ) {
-            dropIndex -= 1;
-        }
-
-        if (dropIndex <= 2) break;
-        words.splice(dropIndex, 1);
-        output = words.join(" ").replace(/\s+/g, " ").trim();
-    }
-
-    output = ensureCleanEnding(output);
-    output = ensureRequiredTokens(output, seed + 31);
-
-    if (getXWeightedLength(output) > maxWeighted) {
-        while (getXWeightedLength(output) > maxWeighted && output.includes(" ")) {
-            const chunks = output.split(/\s+/);
-            let idx = chunks.length - 1;
-            while (
-                idx > 1 &&
-                (/^#/.test(chunks[idx]) ||
-                    /^(https?:\/\/|www\.)/i.test(chunks[idx]) ||
-                    /^@\w+/.test(chunks[idx]))
-            ) {
-                idx -= 1;
-            }
-            if (idx <= 1) break;
-            chunks.splice(idx, 1);
-            output = chunks.join(" ").replace(/\s+/g, " ").trim();
-        }
-        output = ensureCleanEnding(output);
-    }
-
-    // GUARDRAIL: Never allow mid-sentence truncation. If over limit, trim to last complete sentence boundary.
-    if (getXWeightedLength(output) > maxWeighted) {
-        output = trimToLastCompleteSentence(output, maxWeighted);
-    }
-
-    return output;
-}
-
-function trimToLastCompleteSentence(text, maxWeighted) {
-    let output = text.replace(/\s+/g, " ").trim();
-    let lastGood = "";
-
-    // 1. Try to split into complete sentences ending with .!?
-    const sentencePattern = /[^.!?]+[.!?]+\s*/g;
-    let sentences = [];
-    let match;
-    while ((match = sentencePattern.exec(output)) !== null) {
-        sentences.push(match[0].trim());
-    }
-
-    // 2. If no sentences found, try clause boundaries
-    if (sentences.length === 0) {
-        const clausePattern = /[^,]+(?:,\s*|$)/g;
-        let clauses = [];
-        let m;
-        while ((m = clausePattern.exec(output)) !== null) {
-            clauses.push(m[0].trim());
-        }
-        sentences = clauses.length > 0 ? clauses : [output];
-    }
-
-    // 3. Find last sentence that fits within limit
-    let candidate = "";
-    for (let i = 0; i < sentences.length; i++) {
-        const test = sentences.slice(0, i + 1).join(" ").trim();
-        if (getXWeightedLength(test) <= maxWeighted) {
-            candidate = test;
-        } else {
-            break;
-        }
-    }
-
-    if (candidate) {
-        lastGood = candidate;
-    } else {
-        // 4. Fallback: find last word boundary before limit
-        let idx = output.lastIndexOf(" ", maxWeighted - 1);
-        if (idx < 0) idx = 0;
-        lastGood = output.slice(0, idx).trim();
-    }
-
-    output = lastGood || output;
-    return ensureCleanEnding(output).trim();
-}
-
-function isNewsy(text) {
-    return NEWSY_PATTERNS.some((pattern) => pattern.test(text));
-}
-
 function normalizeSimilarityText(text) {
     return (text || "")
         .toLowerCase()
@@ -843,158 +507,6 @@ function isNearDuplicate(textA, textB) {
 
     const score = jaccard(toTokenSet(normalizedA), toTokenSet(normalizedB));
     return score >= DUPLICATE_JACCARD_THRESHOLD;
-}
-
-function trimToMaxLength(text, max = MAX_RAW_TWEET_LENGTH) {
-    if (text.length <= max) return text;
-    const sliced = text.slice(0, max + 1);
-    const cutAt = sliced.lastIndexOf(" ");
-    const smart = cutAt > 0 ? sliced.slice(0, cutAt) : sliced.slice(0, max);
-    return smart.slice(0, max).trim();
-}
-
-function ensureOneWordPrefix(text, seed = 0) {
-    let output = (text || "").trim();
-
-    // Check if already has a valid prefix (e.g. "FRESH:", "LAUNCH:")
-    if (ONE_WORD_PREFIX_RE.test(output)) {
-        return output; // Preserve existing prefix intact
-    }
-
-    // Remove any leading non-word characters
-    output = output.replace(/^[^\w@#]+/u, "").trim();
-
-    // Remove any existing multi-word prefix like "Name AI tool find:"
-    if (/^[A-Za-z][A-Za-z0-9_-]{1,24}\s+AI\s+tool\s+find:\s*/i.test(output)) {
-        output = output.replace(/^[A-Za-z][A-Za-z0-9_-]{1,24}\s+AI\s+tool\s+find:\s*/i, "").trim();
-    }
-
-    // Only remove old prefix if it's a known hook word, to avoid stripping actual content
-    if (/^(INSIGHT|SPOTLIGHT|HOTDROP|BREAKOUT|POWERMOVE|FRESH|LATEST|NEW|JUST|DROPPED|SPOTTED|FOUND|BUILDER|LAUNCH)\b\s*/i.test(output)) {
-        output = output.replace(/^(INSIGHT|SPOTLIGHT|HOTDROP|BREAKOUT|POWERMOVE|FRESH|LATEST|NEW|JUST|DROPPED|SPOTTED|FOUND|BUILDER|LAUNCH)\b\s*/i, "").trim();
-    }
-
-    const prefix = pick(EXPERT_HOOK_WORDS, seed).replace(/[^A-Z0-9]/gi, "") || "FRESH";
-    return `${prefix}: ${output}`.replace(/\s+/g, " ").trim();
-}
-
-function ensureEmoji(text, seed = 0) {
-    let output = (text || "").trim();
-    if (hasEmoji(output)) return output;
-
-    const emoji = pick(
-        ["\uD83D\uDE80", "\uD83D\uDD25", "\u26A1", "\uD83E\uDDE0", "\uD83D\uDEE0\uFE0F", "\u2728", "\uD83C\uDFAF"],
-        seed
-    ) || "\uD83D\uDE80";
-    if (ONE_WORD_PREFIX_RE.test(output)) {
-        output = output.replace(/^([A-Z][A-Z0-9]{2,16}:\s*)/, `$1${emoji} `);
-        return output.trim();
-    }
-
-    return `${emoji} ${output}`.trim();
-}
-
-function ensureLinkAndMention(text, seed = 0) {
-    let output = (text || "").trim();
-    const fallbackTool = TOOL_LIBRARY[seed % TOOL_LIBRARY.length] || TOOL_LIBRARY[0];
-
-    if (!hasValidUrl(output)) {
-        output = `${output} ${fallbackTool.link}`.replace(/\s+/g, " ").trim();
-    }
-
-    if (countMentions(output) < 1) {
-        const mention = fallbackTool.handle || (fallbackTool.hashtag ? '' : "@OpenAI");
-        if (mention) {
-            output = `${output} ${mention}`.replace(/\s+/g, " ").trim();
-        }
-    }
-
-    return output;
-}
-
-function ensureRequiredTokens(text, seed = 0) {
-    let output = (text || "").replace(/\s+/g, " ").trim();
-    const fallbackTool = TOOL_LIBRARY[seed % TOOL_LIBRARY.length] || TOOL_LIBRARY[0];
-    const linkToken = `${fallbackTool.link}`;
-
-    if (!hasValidUrl(output)) {
-        const reserve = linkToken.length + 1;
-        const cap = Math.max(180, MAX_RAW_TWEET_LENGTH - reserve);
-        output = trimToMaxLength(output, cap);
-        output = `${output} ${linkToken}`.replace(/\s+/g, " ").trim();
-    }
-
-    if (countMentions(output) < 1) {
-        const mention = fallbackTool.handle || "@OpenAI";
-        const reserve = mention.length + 1;
-        const cap = Math.max(180, MAX_RAW_TWEET_LENGTH - reserve);
-        output = trimToMaxLength(output, cap);
-        output = `${output} ${mention}`.replace(/\s+/g, " ").trim();
-    }
-
-    return output;
-}
-
-function dedupeList(items = []) {
-    const output = [];
-    const seen = new Set();
-    for (const item of items) {
-        const value = (item || "").trim();
-        if (!value) continue;
-        const key = value.toLowerCase();
-        if (seen.has(key)) continue;
-        seen.add(key);
-        output.push(value);
-    }
-    return output;
-}
-
-function pickToolFromText(text = "", seed = 0) {
-    const value = (text || "").toLowerCase();
-    const byName = TOOL_LIBRARY.find((tool) => value.includes((tool.name || "").toLowerCase()));
-    if (byName) return byName;
-    const byHandle = TOOL_LIBRARY.find((tool) => tool.handle && value.includes(tool.handle.toLowerCase()));
-    if (byHandle) return byHandle;
-    return TOOL_LIBRARY[seed % TOOL_LIBRARY.length] || TOOL_LIBRARY[0];
-}
-
-function cleanBodyForStructure(text = "") {
-    let body = (text || "").trim();
-    body = body.replace(/^[A-Z][A-Z0-9]{2,16}:\s*/i, "");
-    body = body.replace(URL_RE, " ");
-    body = body.replace(/#[a-z0-9_]+/gi, " ");
-    body = body.replace(/@[a-z0-9_]+/gi, " ");
-    body = body.replace(EMOJI_GLOBAL_RE, "");
-    body = body.replace(/[|]+/g, " ");
-    body = body.replace(/\s+/g, " ").trim();
-    body = body.replace(/^[,.;:!?-]+/, "").replace(/[,.;:!?-]+$/, "").trim();
-    return body;
-}
-
-function ensureBodySentence(body = "") {
-    let output = (body || "").replace(/\s+/g, " ").trim();
-    output = output.replace(FRAGMENT_END_RE, "").trim();
-    if (!output) return output;
-    if (!/[.!?]$/.test(output)) {
-        output = `${output}.`;
-    }
-    return output;
-}
-
-function composeStructuredTweet({ hook, emoji, body, url, mention, hashtags }) {
-    const parts = [
-        `${hook}:`,
-        emoji,
-        body,
-        url,
-        ...hashtags,
-    ].filter(part => part && part.trim());
-
-    if (mention && mention.trim()) {
-        parts.push(mention);
-    }
-
-    return parts.join(' ').replace(/\s+/g, ' ').trim();
 }
 
 function getContentRelevantHashtags(text, seed = 0) {
@@ -1089,338 +601,11 @@ function getContentRelevantHashtags(text, seed = 0) {
     return shuffled.slice(0, 2);
 }
 
-function formatStructuredTweet(text, seed = 0) {
-    const tool = pickToolFromText(text, seed);
-    const hook = pick(EXPERT_HOOK_WORDS, seed).replace(/[^A-Z0-9]/gi, "") || "FRESH";
-    const emoji = (text.match(EMOJI_GLOBAL_RE) || [pick(["\uD83D\uDE80", "\uD83D\uDD25", "\u26A1", "\u2728", "\uD83E\uDDE0", "\uD83D\uDEE0"], seed + 1)])[0] || "\uD83D\uDE80";
-
-    const urls = dedupeList(
-        extractUrls(text)
-            .map((value) => normalizeUrlToken(value))
-            .filter((value) => isLikelyValidUrlToken(value))
-    );
-    const url = urls[0] || tool.link || "https://chatgpt.com";
-
-    const mentionsRaw = dedupeList((text.match(/@[a-z0-9_]+/gi) || []));
-    const mention = mentionsRaw[0] || tool.handle || "@OpenAI";
-
-    let hashtags = dedupeList((text.match(/#[a-z0-9_]+/gi) || []));
-    if (!hashtags.length) {
-        hashtags = getContentRelevantHashtags(text, seed);
-    }
-    if (hashtags.length < 2) {
-        const extra = getContentRelevantHashtags(text, seed + 5)[0];
-        if (extra && !hashtags.find((tag) => tag.toLowerCase() === extra.toLowerCase())) {
-            hashtags.push(extra);
-        }
-    }
-    // Add tool's own hashtag if present
-    if (tool.hashtag) {
-        const toolTags = tool.hashtag.split(/\s+/);
-        for (const tt of toolTags) {
-            if (!hashtags.find((tag) => tag.toLowerCase() === tt.toLowerCase())) {
-                hashtags.push(tt);
-                if (hashtags.length >= MAX_HASHTAGS) break;
-            }
-        }
-    }
-    hashtags = hashtags.slice(0, MAX_HASHTAGS);
-
-    // PRESERVE body content - only use fallback if too short
-    let body = cleanBodyForStructure(text);
-    if (!body || body.length < 30) {
-        body = `${tool.name} helps ${tool.audience} using ${tool.capability}. Best use-case: ${tool.useCase}`;
-    }
-    body = ensureBodySentence(body);
-
-    let output = composeStructuredTweet({ hook, emoji, body, url, mention, hashtags });
-
-    let shrinkGuard = 0;
-    while (getXWeightedLength(output) > TARGET_X_MAX && shrinkGuard < 240) {
-        const words = body.replace(/[.!?]$/g, "").split(/\s+/).filter(Boolean);
-        if (words.length > 14) {
-            words.splice(Math.max(6, words.length - 4), 1);
-            body = ensureBodySentence(words.join(" "));
-        } else if (hashtags.length > MIN_HASHTAGS) {
-            hashtags = hashtags.slice(0, hashtags.length - 1);
-        } else if (words.length > 8) {
-            words.splice(words.length - 1, 1);
-            body = ensureBodySentence(words.join(" "));
-        } else {
-            break;
-        }
-        output = composeStructuredTweet({ hook, emoji, body, url, mention, hashtags });
-        shrinkGuard += 1;
-    }
-
-    const growthFillers = [...ENGAGEMENT_LINES, ...LENGTH_FILLERS, ...MICRO_FILLERS];
-    let growGuard = 0;
-    while (getXWeightedLength(output) < TARGET_X_MIN && growGuard < 160) {
-        const filler = pick(growthFillers, seed + growGuard) || "Useful edge for daily builders.";
-        let candidateBody = ensureBodySentence(
-            `${body.replace(/[.!?]$/g, "")} ${filler}`.replace(/\s+/g, " ").trim()
-        );
-        let candidate = composeStructuredTweet({ hook, emoji, body: candidateBody, url, mention, hashtags });
-
-        if (getXWeightedLength(candidate) > TARGET_X_MAX) {
-            const room = TARGET_X_MAX - getXWeightedLength(output) - 1;
-            if (room <= 0) break;
-            const clipped = filler.slice(0, room).trim();
-            if (!clipped) break;
-            candidateBody = ensureBodySentence(
-                `${body.replace(/[.!?]$/g, "")} ${clipped}`.replace(/\s+/g, " ").trim()
-            );
-            candidate = composeStructuredTweet({ hook, emoji, body: candidateBody, url, mention, hashtags });
-        }
-
-        if (getXWeightedLength(candidate) <= TARGET_X_MAX) {
-            body = candidateBody;
-            output = candidate;
-        } else {
-            break;
-        }
-        growGuard += 1;
-    }
-
-    output = ensureCleanEnding(output);
-    return output;
-}
-
-function ensureHashtagRange(text, seed = 0) {
-    let output = text.trim();
-    const tags = output.match(/#[a-z0-9_]+/gi) || [];
-
-    if (tags.length > MAX_HASHTAGS) {
-        const keep = tags.slice(0, MAX_HASHTAGS);
-        output = output.replace(/#[a-z0-9_]+/gi, "").replace(/\s+/g, " ").trim();
-        output = `${output} ${keep.join(" ")}`.trim();
-    }
-
-    let current = countHashtags(output);
-    let tagIndex = 0;
-
-    while (current < MIN_HASHTAGS && tagIndex < DEFAULT_HASHTAGS.length) {
-        const tag = pick(DEFAULT_HASHTAGS, seed + tagIndex) || DEFAULT_HASHTAGS[tagIndex];
-        if (!new RegExp(`\\${tag}\\b`, "i").test(output)) {
-            const withTag = `${output} ${tag}`.trim();
-            output = trimToMaxLength(withTag);
-        }
-        current = countHashtags(output);
-        tagIndex += 1;
-    }
-
-    if (countHashtags(output) < MIN_HASHTAGS) {
-        const tag = DEFAULT_HASHTAGS[0];
-        const room = Math.max(0, MAX_RAW_TWEET_LENGTH - tag.length - 1);
-        output = `${output.slice(0, room).trim()} ${tag}`.trim();
-        output = trimToMaxLength(output);
-    }
-
-    return output.trim();
-}
-
-function padToMinimumLength(text, seed = 0) {
-    let output = text.trim();
-    if (getCoreTweetLength(output) >= MIN_BODY_CORE_LENGTH) return output;
-
-    const fillers = [...LENGTH_FILLERS, ...ENGAGEMENT_LINES, ...MICRO_FILLERS];
-    for (let i = 0; i < fillers.length * 2 && getCoreTweetLength(output) < MIN_BODY_CORE_LENGTH; i += 1) {
-        const filler = pick(fillers, seed + i);
-        if (!filler) continue;
-        const room = MAX_RAW_TWEET_LENGTH - output.length - 1;
-        if (room <= 0) break;
-        const add = filler.slice(0, room).trim();
-        if (!add) continue;
-        output = `${output} ${add}`.replace(/\s+/g, " ").trim();
-    }
-
-    if (getCoreTweetLength(output) < MIN_BODY_CORE_LENGTH) {
-        const room = MAX_RAW_TWEET_LENGTH - output.length - 1;
-        if (room > 0) {
-            const add = "Practical wins for creators shipping daily."
-                .slice(0, room)
-                .trim();
-            output = `${output} ${add}`.replace(/\s+/g, " ").trim();
-        }
-    }
-
-    return output;
-}
-
-function padTowardTargetLength(text, seed = 0) {
-    let output = text.trim();
-    if (getCoreTweetLength(output) >= TARGET_BODY_CORE_LENGTH) return output;
-
-    for (let i = 0; i < MICRO_FILLERS.length * 2 && getCoreTweetLength(output) < TARGET_BODY_CORE_LENGTH; i += 1) {
-        const filler = pick(MICRO_FILLERS, seed + i);
-        if (!filler) continue;
-        const room = MAX_RAW_TWEET_LENGTH - output.length - 1;
-        if (room <= 0) break;
-        const add = filler.slice(0, room).trim();
-        if (!add) continue;
-        output = `${output} ${add}`.replace(/\s+/g, " ").trim();
-    }
-
-    return output;
-}
-
-function ensureSentenceEnding(text) {
-    let output = text.trim();
-    if (!output) return output;
-
-    if (/[.!?]$/.test(output)) return output;
-    if (/#[a-z0-9_]+$/i.test(output)) return output;
-    if (/(https?:\/\/\S+|www\.\S+)$/i.test(output)) return output;
-
-    if (output.length < MAX_RAW_TWEET_LENGTH) {
-        output = `${output}.`;
-    }
-
-    return output;
-}
-
-function sanitizeForeignChars(text) {
-    if (!text || typeof text !== "string") return "";
-    return text
-        .replace(/[一-鿿㐀-䶿豈-﫿]/g, "") // CJK Unified
-        .replace(/[぀-ゟ゠-ヿ]/g, "") // Hiragana + Katakana
-        .replace(/[가-힯]/g, "") // Korean
-        .replace(/[؀-ۿ]/g, "") // Arabic
-        .replace(/[Ѐ-ӿԀ-ԯ]/g, "") // Cyrillic
-        .replace(/[֐-׿]/g, "") // Hebrew
-        .replace(/[฀-๿]/g, "") // Thai
-        .replace(/[ऀ-ॿ]/g, "") // Devanagari
-        .replace(/\s+/g, " ")
-        .trim();
-}
-
-function hardenTweetText(text, seed = 0) {
-    let output = (typeof text === "string" ? text : "").replace(/\s+/g, " ").trim();
-    output = sanitizeForeignChars(output);
-    output = output.replace(/\b(breaking|headline|reported?|according to|press release|news)\b/gi, "");
-    output = output.replace(/\s+/g, " ").trim();
-
-    output = ensureOneWordPrefix(output, seed);
-    output = ensureLinkAndMention(output, seed + 1);
-    output = ensureRequiredTokens(output, seed + 1);
-    output = ensureEmoji(output, seed + 2);
-    output = ensureHashtagRange(output, seed + 3);
-    output = padTowardTargetLength(output, seed + 4);
-    output = padToMinimumLength(output, seed + 5);
-    output = ensureSentenceEnding(output);
-    output = trimToMaxLength(output);
-    output = ensureCleanEnding(output);
-    output = ensureRequiredTokens(output, seed + 11);
-    output = fitToXLimit(output, seed + 12);
-    output = trimToMaxLength(output);
-    output = ensureHashtagRange(output, seed + 6);
-    output = ensureCleanEnding(output);
-    output = fitToXLimit(output, seed + 13);
-
-    if (getCoreTweetLength(output) < MIN_BODY_CORE_LENGTH) {
-        output = padTowardTargetLength(output, seed + 7);
-        output = padToMinimumLength(output, seed + 8);
-        output = ensureRequiredTokens(output, seed + 12);
-        output = fitToXLimit(output, seed + 14);
-        output = trimToMaxLength(output);
-    }
-
-    if (countHashtags(output) < MIN_HASHTAGS) {
-        output = ensureHashtagRange(output, seed + 9);
-    }
-
-    if (getCoreTweetLength(output) < MIN_BODY_CORE_LENGTH) {
-        const room = MAX_RAW_TWEET_LENGTH - output.length - 1;
-        if (room > 0) {
-            const add = "high utility for daily workflows".slice(0, room).trim();
-            output = `${output} ${add}`.replace(/\s+/g, " ").trim();
-        }
-    }
-
-    for (let i = 0; i < 8 && getCoreTweetLength(output) < MIN_BODY_CORE_LENGTH; i += 1) {
-        const filler = pick([...MICRO_FILLERS, ...LENGTH_FILLERS], seed + 20 + i);
-        if (!filler) break;
-        const room = MAX_RAW_TWEET_LENGTH - output.length - 1;
-        if (room <= 0) break;
-        const add = filler.slice(0, room).trim();
-        if (!add) break;
-        output = `${output} ${add}`.replace(/\s+/g, " ").trim();
-    }
-
-    output = ensureRequiredTokens(output, seed + 13);
-    output = ensureHashtagRange(output, seed + 14);
-    output = ensureCleanEnding(output);
-    output = fitToXLimit(output, seed + 15);
-    output = trimToMaxLength(output);
-
-    if (getCoreTweetLength(output) < MIN_BODY_CORE_LENGTH) {
-        output = padToMinimumLength(output, seed + 15);
-        output = ensureCleanEnding(output);
-        output = fitToXLimit(output, seed + 16);
-        output = trimToMaxLength(output);
-    }
-
-    output = formatStructuredTweet(output, seed + 30);
-    output = fitToXLimit(output, seed + 31, TARGET_X_MAX);
-
-    if (getXWeightedLength(output) < TARGET_X_MIN) {
-        const nudge = pick(ENGAGEMENT_LINES, seed + 32) || "Strong utility for daily builders.";
-        output = formatStructuredTweet(`${output} ${nudge}`, seed + 33);
-        output = fitToXLimit(output, seed + 34, TARGET_X_MAX);
-    }
-
-    if (getXWeightedLength(output) > X_MAX_TWEET_LENGTH) {
-        output = fitToXLimit(output, seed + 35, X_MAX_TWEET_LENGTH);
-    }
-
-    return ensureCleanEnding(output).trim();
-}
-
-function validateTweetText(text) {
-    const value = typeof text === "string" ? text.trim() : "";
-    const issues = [];
-
-    if (!value) {
-        issues.push("empty text");
-        return issues;
-    }
-
-    const length = getCoreTweetLength(value);
-    const rawLength = value.length;
-    const xLength = getXWeightedLength(value);
-    const hashtags = countHashtags(value);
-    if (xLength < TARGET_X_MIN) issues.push(`too short X (${xLength})`);
-    if (xLength > TARGET_X_MAX) issues.push(`too long X (${xLength})`);
-    if (length < MIN_BODY_CORE_LENGTH) issues.push(`too short core (${length})`);
-    if (length > MAX_TWEET_LENGTH) issues.push(`too long core (${length})`);
-    if (rawLength > MAX_RAW_TWEET_LENGTH) issues.push(`too long raw (${rawLength})`);
-    if (xLength > X_MAX_TWEET_LENGTH) issues.push(`exceeds hard X limit (${xLength})`);
-    if (isNewsy(value)) issues.push("newsy framing");
-    if (!ONE_WORD_PREFIX_RE.test(value)) issues.push("missing one-word prefix");
-    if (!hasValidUrl(value)) issues.push("missing link");
-    if (extractUrls(value).some((url) => !isLikelyValidUrlToken(url))) issues.push("broken link");
-    if (countMentions(value) < 1) issues.push("missing account tag");
-    if (!hasEmoji(value)) issues.push("missing emoji");
-    if (hashtags < MIN_HASHTAGS) issues.push(`missing hashtags (${hashtags})`);
-    if (hashtags > MAX_HASHTAGS) issues.push(`too many hashtags (${hashtags})`);
-
-    const trimmedTail = value.replace(/[.!?]+$/g, "").trim();
-    const completeEnding =
-        /[.!?]$/.test(value) ||
-        /#[a-z0-9_]+$/i.test(value) ||
-        /@[a-z0-9_]+$/i.test(value) ||
-        /(?:https?:\/\/\S+|www\.\S+)$/i.test(value);
-    if (!completeEnding) issues.push("incomplete ending");
-    if (FRAGMENT_END_RE.test(trimmedTail)) issues.push("truncated ending");
-
-    return issues;
-}
-
 function normalizeTweets(rawTweets = []) {
     return rawTweets.slice(0, TARGET_TWEETS).map((tweet, index) => {
         const base = typeof tweet === "string" ? tweet : tweet?.text || "";
         return {
-            text: hardenTweetText(base, index),
+            text: hardenTweetText(base),
             sourceAge: typeof tweet === "object" ? tweet?.sourceAge || "Fresh" : "Fresh",
             imageUrl: typeof tweet === "object" ? tweet?.imageUrl : null,
         };
@@ -1575,7 +760,7 @@ function buildEmergencyTweet(tool, seed = 0) {
 
     const base = `${tool.name}${tool.handle ? ` ${tool.handle}` : " @OpenAI"} helps ${tool.audience} with a practical edge: ${tool.capability}. Best use-case: ${tool.useCase}. ${tool.link} ${uniqueTags}`;
     return {
-        text: hardenTweetText(base, seed + 700),
+        text: hardenTweetText(base),
         sourceAge: normalizeSourceAge(tool?.sourceAge, ((seed % 12) + 1)),
         imageUrl: null,
     };
@@ -1608,14 +793,13 @@ function buildFallbackTweet(tool, index, entropy = 0) {
         .slice(0, 2)
         .join(" ");
 
-    const intro = `${pick(openers, index + entropy)} ${tool.name}${tool.handle ? ` ${tool.handle}` : ""}.`;
-    const body = `It helps ${tool.audience} ${tool.useCase}, and the core win is simple: ${tool.capability}.`;
+    const intro = `${pick(openers, index + entropy)} ${tool.name} can ${tool.capability}. Built for ${tool.audience}.`;
     const proof = pick(proofLines, index + entropy);
     const hype = pick(ENGAGEMENT_LINES, index + entropy);
-    const linkLine = `${tool.link}`;
+    const tail = [tool.link, tool.handle, hashtags].filter(Boolean).join(" ");
 
     return {
-        text: hardenTweetText(`${intro} ${linkLine} ${body} ${proof} ${hype} ${hashtags}`, index + entropy),
+        text: hardenTweetText(`${intro} ${proof} ${hype} ${tail}`),
         sourceAge: normalizeSourceAge(tool?.sourceAge, (index % 12) + 1),
         imageUrl: null, // Will be generated later
     };
@@ -1668,7 +852,7 @@ function ensureExactTenTweets({ candidateTweets = [], blockedTweets = [], signal
     const tryAdd = (tweet) => {
         if (!tweet) return;
         const baseText = typeof tweet === "string" ? tweet : tweet.text;
-        const text = hardenTweetText(baseText, accepted.length + historical.length);
+        const text = hardenTweetText(baseText);
         const issues = validateTweetText(text);
         const duplicateWithAccepted = accepted.some((item) => isNearDuplicate(item.text, text));
         const duplicateWithHistory = historical.some((item) => isNearDuplicate(item, text));
@@ -1781,7 +965,7 @@ function buildSmartBackupTweets(signals, blockedTweets, startSeed = 0) {
     };
 
     signals.forEach((signal, idx) => {
-        const title = signal.title || "";
+        const title = cleanSignalTitle(signal.title);
         const name = title.split(/[|:,\-]/)[0]?.trim().toLowerCase() || "";
 
         const isKnownTool = knownTools.some(k => name.includes(k));
@@ -1808,7 +992,7 @@ function buildSmartBackupTweets(signals, blockedTweets, startSeed = 0) {
         const hook = pick(EXPERT_HOOK_WORDS, startSeed + idx) || "FRESH";
 
         const toolName = title.split(/[|:,\-]/)[0]?.trim() || "New Tool";
-        const body = title.length > 80 ? title.slice(0, 80) + "..." : title;
+        const body = shortenAtWord(title, MAX_SIGNAL_TITLE_LENGTH);
 
         let text = `${hook}: 🚀 ${body} ${url} ${hashtags.slice(0, 2).join(" ")}`;
         if (mention) {
@@ -1816,7 +1000,7 @@ function buildSmartBackupTweets(signals, blockedTweets, startSeed = 0) {
         }
 
         tweets.push({
-            text: hardenTweetText(text, startSeed + idx + 200),
+            text: hardenTweetText(text),
             sourceAge: signal.timeAgo || "fresh",
             imageUrl: null,
         });
@@ -1841,20 +1025,21 @@ function buildSignalBasedTweets(signals, blockedTweets, startSeed = 0) {
     });
 
     freshSignals.forEach((signal, idx) => {
-        const toolName = signal.title?.split(/[|:,\-]/)[0]?.trim() || "NewTool";
+        const title = cleanSignalTitle(signal.title);
+        const toolName = title.split(/[|:,\-]/)[0]?.trim() || "NewTool";
         const toolKey = toolName.toLowerCase();
         if (usedTools.has(toolKey)) return;
         usedTools.add(toolKey);
 
-        const hashtags = getContentRelevantHashtags(signal.title || "", startSeed + idx);
+        const hashtags = getContentRelevantHashtags(title, startSeed + idx);
         const url = signal.url || "https://github.com";
         const hook = pick(EXPERT_HOOK_WORDS, startSeed + idx) || "FRESH";
 
-        const body = signal.title?.slice(0, 100) || "New AI tool discovered";
+        const body = shortenAtWord(title, MAX_SIGNAL_TITLE_LENGTH) || "New AI tool discovered";
         const text = `${hook}: 🚀 ${body} ${url} ${hashtags.slice(0, 2).join(" ")}`;
 
         tweets.push({
-            text: hardenTweetText(text, startSeed + idx + 100),
+            text: hardenTweetText(text),
             sourceAge: signal.timeAgo || "fresh",
             imageUrl: null,
         });
@@ -1895,8 +1080,7 @@ async function requestTweets({
         "- Full sentences that end properly (period, hashtag, URL, or @handle)",
         "- NEVER cut off mid-sentence or mid-word",
         "- If a tweet is too long, rewrite it shorter instead of truncating",
-        `- Each tweet must be ${TARGET_X_MIN}-${TARGET_X_MAX} X-weighted chars`,
-        `- URLs count as ${X_URL_LENGTH} chars in X-weighted count`,
+        "- Aim for 200-260 chars; a URL counts as 23 and an emoji as 2",
         `- NEVER exceed ${X_MAX_TWEET_LENGTH} chars`,
         "",
         "🏷️ HASHTAG RESEARCH:",
