@@ -1,5 +1,5 @@
 /**
- * LLM providers behind one call: askModel({ prompt, agent, parse, timeoutMs }).
+ * LLM providers behind one call: askModel({ prompt, agent, parse, timeoutMs, onCall }).
  *
  * LLM_PROVIDER picks the provider, optionally with a model: "fastrouter" or
  * "fastrouter:openai/gpt-oss-120b:free". A comma-separated list is tried in order.
@@ -229,11 +229,16 @@ async function requestGemini(provider, { prompt, signal }) {
         },
     });
 
-    return data?.candidates?.[0]?.content?.parts
-        ?.filter((part) => !part.thought)
-        .map((part) => part.text)
-        .filter(Boolean)
-        .join("");
+    const { promptTokenCount, candidatesTokenCount, thoughtsTokenCount } = data?.usageMetadata || {};
+    return {
+        text: data?.candidates?.[0]?.content?.parts
+            ?.filter((part) => !part.thought)
+            .map((part) => part.text)
+            .filter(Boolean)
+            .join(""),
+        inputTokens: promptTokenCount || 0,
+        outputTokens: (candidatesTokenCount || 0) + (thoughtsTokenCount || 0),
+    };
 }
 
 async function requestChatCompletion(provider, { prompt, signal }) {
@@ -251,8 +256,12 @@ async function requestChatCompletion(provider, { prompt, signal }) {
         },
     });
 
-    // Some open models put their reasoning inline, which would break JSON extraction.
-    return data?.choices?.[0]?.message?.content?.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+    return {
+        // Some open models put their reasoning inline, which would break JSON extraction.
+        text: data?.choices?.[0]?.message?.content?.replace(/<think>[\s\S]*?<\/think>/gi, "").trim(),
+        inputTokens: data?.usage?.prompt_tokens || 0,
+        outputTokens: data?.usage?.completion_tokens || 0,
+    };
 }
 
 function toLLMError(error, { label, model }, timedOut) {
@@ -269,8 +278,9 @@ function toLLMError(error, { label, model }, timedOut) {
 /**
  * Ask the agent's models in order and return the first answer that `parse` accepts.
  * `parse` turns the text into a result and throws when the answer is unusable.
+ * `onCall` hears about every attempt, with its time and the tokens the provider reported.
  */
-export async function askModel({ prompt, agent, parse, timeoutMs }) {
+export async function askModel({ prompt, agent, parse, timeoutMs, onCall = () => {} }) {
     const deadline = Date.now() + timeoutMs;
     const failures = [];
     const skippedProviders = new Set();
@@ -284,8 +294,13 @@ export async function askModel({ prompt, agent, parse, timeoutMs }) {
         const isLast = index === providers.length - 1;
         const attemptMs = isLast ? timeLeft : Math.max(MIN_ATTEMPT_MS, timeLeft * FIRST_ATTEMPT_SHARE);
         const signal = AbortSignal.timeout(Math.floor(attemptMs));
+        const startedAt = Date.now();
+        const tokens = { inputTokens: 0, outputTokens: 0 };
+        const report = (ok) =>
+            onCall({ agent, provider: provider.label, model: provider.model, ok, durationMs: Date.now() - startedAt, ...tokens });
         try {
-            const text = await provider.request(provider, { prompt, signal });
+            const { text, ...used } = await provider.request(provider, { prompt, signal });
+            Object.assign(tokens, used);
             if (!text) throw new LLMError(`${provider.label} returned an empty response. Try again.`);
 
             let result;
@@ -295,12 +310,14 @@ export async function askModel({ prompt, agent, parse, timeoutMs }) {
                 throw new LLMError(`${provider.label} returned an answer that couldn't be read. Try again.`, { cause: error });
             }
             console.log(`[LLM] ${agent}: ${provider.name} (${provider.model}) answered`);
+            report(true);
             return result;
         } catch (error) {
             const failure = toLLMError(error, provider, signal.aborted);
             console.warn(`[LLM] ${agent}: ${provider.name} (${provider.model}) failed: ${failure.cause?.message || failure.message}`);
             if (failure.isAccountProblem) skippedProviders.add(provider.name);
             failures.push(failure);
+            report(false);
         }
     }
 

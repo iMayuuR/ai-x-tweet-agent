@@ -61,7 +61,6 @@ export default function MobileBottomNav({ currentView, onNavigate }) {
                             onClick={() => handleNav(item.id)}
                             aria-label={`Go to ${item.label}`}
                             aria-current={active === item.id ? 'page' : undefined}
-                            data-platform={item.id === 'home' ? undefined : item.id}
                         >
                             <Icon />
                             <span>{item.label}</span>

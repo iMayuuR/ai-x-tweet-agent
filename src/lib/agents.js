@@ -36,14 +36,14 @@ function parseJson(text) {
 }
 
 /** Ask for an object of lists. An answer without them counts as broken, so the next model is asked. */
-function askAgent(agent, prompt, keys, timeoutMs) {
+function askAgent(agent, prompt, keys, { timeoutMs, onCall }) {
     const parse = (text) => {
         const answer = parseJson(text);
         const missing = keys.filter((key) => !Array.isArray(answer?.[key]));
         if (missing.length) throw new Error(`The answer has no ${missing.join(" or ")}`);
         return answer;
     };
-    return askModel({ prompt, agent, parse, timeoutMs });
+    return askModel({ prompt, agent, parse, timeoutMs, onCall });
 }
 
 /** Items of a model's answer that point at a known story, without repeats. */
@@ -73,7 +73,7 @@ function describeStory(story) {
     });
 }
 
-async function curate(stories, recentTweets, timeoutMs) {
+async function curate(stories, recentTweets, callOptions) {
     const prompt = [
         "You choose stories for an AI creator on X and Threads. Their readers are developers and AI fans.",
         `Pick the ${STORIES_TO_PICK} stories people are most likely to like, repost and bookmark today, best first.`,
@@ -94,7 +94,7 @@ async function curate(stories, recentTweets, timeoutMs) {
         'Return only JSON: {"picks":[{"id":1}]}',
     ].join("\n");
 
-    const { picks } = await askAgent("curator", prompt, ["picks"], timeoutMs);
+    const { picks } = await askAgent("curator", prompt, ["picks"], callOptions);
     return matchStories(picks, stories).map(({ story }) => story);
 }
 
@@ -128,7 +128,7 @@ const WRITING_RULES = [
 
 const POST_FORMAT = '{"id":1,"x":"...","threads":"...","hashtags":["AIAgents","OpenSource"]}';
 
-async function write(stories, timeoutMs) {
+async function write(stories, callOptions) {
     const prompt = [
         "You write for a popular AI creator. For each story below, write one post for X and one for Threads.",
         "",
@@ -143,11 +143,11 @@ async function write(stories, timeoutMs) {
         `Return only JSON: {"posts":[${POST_FORMAT}]}`,
     ].join("\n");
 
-    const { posts } = await askAgent("writer", prompt, ["posts"], timeoutMs);
+    const { posts } = await askAgent("writer", prompt, ["posts"], callOptions);
     return matchStories(posts, stories).map(({ item, story }) => buildDraft(item, story));
 }
 
-async function edit(drafts, timeoutMs) {
+async function edit(drafts, callOptions) {
     const stories = drafts.map((draft) => draft.story);
     const prompt = [
         "You are the editor of a popular AI creator. Each draft has a post for X and one for Threads. Compare both with the story.",
@@ -172,7 +172,7 @@ async function edit(drafts, timeoutMs) {
         `Return only JSON: {"fixes":[${POST_FORMAT}],"rejects":[2]}`,
     ].join("\n");
 
-    const { fixes, rejects } = await askAgent("editor", prompt, ["fixes", "rejects"], timeoutMs);
+    const { fixes, rejects } = await askAgent("editor", prompt, ["fixes", "rejects"], callOptions);
     const fixed = new Map(matchStories(fixes, stories).map(({ item, story }) => [story.id, item]));
     const rejected = new Set(matchStories(rejects, stories).map(({ story }) => story.id));
     console.log(`[agents] editor fixed ${fixed.size} and rejected ${rejected.size} of ${drafts.length} drafts`);
@@ -224,7 +224,8 @@ async function research(stories) {
     });
 }
 
-export async function generateTweets({ avoidTweets = [] } = {}) {
+/** `onCall` hears about every model call. See askModel(). */
+export async function generateTweets({ avoidTweets = [], onCall } = {}) {
     assertLLMConfigured();
     const deadline = Date.now() + TOTAL_BUDGET_MS;
     const timeLeft = () => deadline - Date.now();
@@ -234,7 +235,10 @@ export async function generateTweets({ avoidTweets = [] } = {}) {
 
     let picks = [];
     try {
-        picks = await curate(stories, recentTweets.slice(0, 30), Math.min(CURATOR_TIMEOUT_MS, timeLeft()));
+        picks = await curate(stories, recentTweets.slice(0, 30), {
+            timeoutMs: Math.min(CURATOR_TIMEOUT_MS, timeLeft()),
+            onCall,
+        });
     } catch (error) {
         console.warn(`[agents] curator failed, using the feed's own order: ${error.message}`);
     }
@@ -244,11 +248,14 @@ export async function generateTweets({ avoidTweets = [] } = {}) {
     if (!researched.length) throw new Error("None of the chosen stories has a working link. Try again.");
 
     // Without a writer there is nothing worth showing, so let its error reach the user.
-    const drafts = await write(researched, Math.max(timeLeft() - EDITOR_RESERVE_MS, MIN_WRITER_MS));
+    const drafts = await write(researched, {
+        timeoutMs: Math.max(timeLeft() - EDITOR_RESERVE_MS, MIN_WRITER_MS),
+        onCall,
+    });
 
     let finals = drafts;
     try {
-        if (drafts.length) finals = await edit(drafts, timeLeft());
+        if (drafts.length) finals = await edit(drafts, { timeoutMs: timeLeft(), onCall });
     } catch (error) {
         console.warn(`[agents] editor failed, using the writer's drafts: ${error.message}`);
     }

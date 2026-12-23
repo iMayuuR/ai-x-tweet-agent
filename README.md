@@ -101,8 +101,8 @@ npm run dev
 - `POST /api/generate` - Generate new tweets
 - `POST /api/post` - Post to platforms (supports multi-platform)
 - `POST /api/mark` - Mark tweet as posted
-- `GET /api/stats` - Get posting statistics
-- `GET /api/config` - Get platform configuration status
+- `GET /api/stats` - Get posting, model and token statistics
+- `GET /api/config` - Get the models in use and the last generation's tokens
 - `POST /api/config` - Update platform credentials
 
 ## Mobile Experience

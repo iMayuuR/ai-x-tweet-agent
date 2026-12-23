@@ -1,28 +1,19 @@
 import { NextResponse } from "next/server";
-import { getPostStats, resetStats, getPlatformSuccessRate } from "@/lib/cache";
+import { getStats, resetStats } from "@/lib/stats";
 
 export const dynamic = "force-dynamic";
 
 /**
  * GET /api/stats
- * Get posting statistics
+ * Get posting and generation statistics
  * Query params: ?days=30
  */
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
-    const days = parseInt(searchParams.get("days")) || 30;
+    const days = Math.min(Math.max(parseInt(searchParams.get("days")) || 30, 1), 90);
 
-    const stats = await getPostStats(days);
-    const successRates = await getPlatformSuccessRate();
-
-    return NextResponse.json({
-      success: true,
-      stats: {
-        ...stats,
-        successRates,
-      },
-    });
+    return NextResponse.json({ success: true, stats: await getStats(days) });
   } catch (error) {
     console.error("Failed to get stats:", error);
     return NextResponse.json(

@@ -162,17 +162,10 @@ export default function Header({
                 </div>
             </div>
 
-            <div className="header-badge">
-                <span className="header-badge-dot"></span>
-                Multi-Platform
-            </div>
-
             <h1>AI X Tweet Agent</h1>
 
             <p className="header-subtitle">
-                Generate & post to X, Instagram, Threads
-                <br className="hidden sm:block" />
-                AI-powered content for multiple platforms
+                Fresh AI news and trending repos, ready for X and Threads
             </p>
 
             {formattedDate && (

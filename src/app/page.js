@@ -32,22 +32,6 @@ export default function Home() {
     const [activeFeedback, setActiveFeedback] = useState(null);
     const [currentView, setCurrentView] = useState('home');
 
-    // Handle bottom nav navigation
-    const handleNavigate = useCallback((view) => {
-        if (view === 'home') {
-            setCurrentView('home');
-        } else {
-            // Show "Coming Soon" for unimplemented views
-            setActiveFeedback({
-                index: null,
-                platform: null,
-                status: 'error', // use warning style
-                message: `${view.charAt(0).toUpperCase() + view.slice(1)} - Coming Soon!`
-            });
-            setTimeout(() => setActiveFeedback(null), 2000);
-        }
-    }, []);
-
     // History state
     const [historyDates, setHistoryDates] = useState([]);
     const [selectedHistoryDate, setSelectedHistoryDate] = useState(null);
@@ -64,40 +48,6 @@ export default function Home() {
         });
         setPostedToMap(newPostedToMap);
     }, []);
-
-    // Fetch stats for stats view
-    const fetchStats = useCallback(async () => {
-        try {
-            const res = await fetch('/api/stats');
-            const json = await res.json();
-            if (json.success) {
-                return json.stats;
-            }
-        } catch (err) {
-            console.error('Failed to fetch stats:', err);
-        }
-        return null;
-    }, []);
-
-    // Render Home view
-    const renderHomeView = () => {
-        // ... existing return JSX
-    };
-
-    // Render Stats view
-    const renderStatsView = () => {
-        // To be implemented with state
-    };
-
-    // Render History view
-    const renderHistoryView = () => {
-        // To be implemented
-    };
-
-    // Render Settings view
-    const renderSettingsView = () => {
-        // To be implemented
-    };
 
     // Load available history dates
     const fetchHistoryDates = useCallback(async () => {
@@ -167,12 +117,14 @@ export default function Home() {
 
     // Handle date selection from header
     function handleDateSelect(newDate) {
+        setCurrentView("home");
         setSelectedRunId("");
         setSelectedHistoryDate(newDate);
         fetchCached(newDate);
     }
 
     async function handleRunSelect(runId) {
+        setCurrentView("home");
         setSelectedRunId(runId || "");
         if (!runId) {
             fetchCached(selectedHistoryDate || null);

@@ -10,6 +10,7 @@ process.chdir(await fs.mkdtemp(path.join(os.tmpdir(), "tweet-cache-")));
 
 const { store } = await import("../src/lib/storage.js");
 const cache = await import("../src/lib/cache.js");
+const { getStats } = await import("../src/lib/stats.js");
 
 const daysAgo = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 const dateOf = (date) => date.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
@@ -30,6 +31,7 @@ test("generating tweets deletes days and runs older than 7 days, and keeps stats
     const runs = await store.fields("runs");
     assert.equal(runs.length, 2);
     assert.ok(runs.includes("run_6"));
-    assert.equal((await cache.getPostStats(30)).totalPosts, 5);
-    assert.equal((await cache.getPostStats(30)).recentPosts, 5);
+    const stats = await getStats(30);
+    assert.equal(stats.totalPosts, 5);
+    assert.equal(stats.days.reduce((total, day) => total + day.posted, 0), 5);
 });

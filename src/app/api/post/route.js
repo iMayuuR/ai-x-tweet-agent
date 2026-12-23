@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { buildDeepLink, getPlatformSupport, getBestPostMethod } from "@/lib/platforms";
-import { markTweeted, recordPost } from "@/lib/cache";
+import { markTweeted } from "@/lib/cache";
+import { recordPost } from "@/lib/stats";
 
 export const dynamic = "force-dynamic";
 

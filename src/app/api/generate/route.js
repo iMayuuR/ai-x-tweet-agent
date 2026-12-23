@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { generateTweets } from "@/lib/agents";
-import { cacheTweets } from "@/lib/cache";
+import { runGeneration } from "@/lib/generation";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60; // generateTweets() budgets its own time to stay under this
@@ -26,8 +25,7 @@ export async function POST(request) {
             // No body or invalid JSON - safe to ignore.
         }
 
-        const tweets = await generateTweets({ avoidTweets });
-        const cached = await cacheTweets(tweets);
+        const cached = await runGeneration({ trigger: "manual", avoidTweets });
 
         return NextResponse.json({
             success: true,

@@ -1,26 +1,13 @@
+import { getDateDaysAgo, getTodayDate } from "./dates.js";
+import { recordPost } from "./stats.js";
 import { store } from "./storage.js";
 
 const DAYS = "days"; // date -> { tweets, generatedAt }
 const RUNS = "runs"; // run id -> run snapshot
-const STATS = "stats"; // counters: total, platform:<id>, day:<date>, plus lastReset
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RETENTION_DAYS = 7; // Tweets and saved runs are deleted after this. Stats are kept.
 const RETENTION_MS = RETENTION_DAYS * DAY_MS;
 const MAX_RUNS = 100;
-
-function toDateString(date) {
-    return date.toLocaleDateString("en-CA", {
-        timeZone: "Asia/Kolkata",
-    });
-}
-
-function getTodayDate() {
-    return toDateString(new Date());
-}
-
-function getDateDaysAgo(days) {
-    return toDateString(new Date(Date.now() - days * DAY_MS));
-}
 
 function getExpiry(generatedAt) {
     const stamp = new Date(generatedAt || 0).getTime();
@@ -235,79 +222,4 @@ export async function cleanupOldTweets(keepDays = RETENTION_DAYS) {
         console.warn("Cleanup error:", error);
         return 0;
     }
-}
-
-// ==================== Stats Tracking ====================
-
-async function readStats() {
-    const counters = await store.getAll(STATS);
-    const withPrefix = (prefix) =>
-        Object.fromEntries(
-            Object.entries(counters)
-                .filter(([field]) => field.startsWith(prefix))
-                .map(([field, count]) => [field.slice(prefix.length), Number(count)])
-        );
-
-    return {
-        totalPosts: Number(counters.total) || 0,
-        platformStats: { x: 0, instagram: 0, threads: 0, ...withPrefix("platform:") },
-        dailyStats: withPrefix("day:"),
-        lastReset: counters.lastReset || null,
-    };
-}
-
-/**
- * Record a successful post to stats
- */
-export async function recordPost(platform) {
-    try {
-        await store.increment(STATS, ["total", `platform:${platform}`, `day:${getTodayDate()}`]);
-    } catch (error) {
-        console.error("Failed to record post:", error);
-    }
-}
-
-/**
- * Get posting statistics
- */
-export async function getPostStats(days = 30) {
-    const stats = await readStats();
-    const cutoffDate = getDateDaysAgo(days);
-    const recentDays = Object.entries(stats.dailyStats).filter(([date]) => date >= cutoffDate);
-
-    return {
-        ...stats,
-        dailyStats: Object.fromEntries(recentDays),
-        recentPosts: recentDays.reduce((sum, [, count]) => sum + count, 0),
-    };
-}
-
-/**
- * Reset statistics
- */
-export async function resetStats() {
-    await store.replace(STATS, { lastReset: new Date().toISOString() });
-}
-
-/**
- * Get platform-specific success rate
- */
-export async function getPlatformSuccessRate() {
-    const stats = await readStats();
-    const total = stats.totalPosts || 1; // avoid division by zero
-
-    return {
-        x: {
-            posts: stats.platformStats.x || 0,
-            percentage: Math.round(((stats.platformStats.x || 0) / total) * 100),
-        },
-        instagram: {
-            posts: stats.platformStats.instagram || 0,
-            percentage: Math.round(((stats.platformStats.instagram || 0) / total) * 100),
-        },
-        threads: {
-            posts: stats.platformStats.threads || 0,
-            percentage: Math.round(((stats.platformStats.threads || 0) / total) * 100),
-        },
-    };
 }
