@@ -50,6 +50,16 @@ LLM_CURATOR=fastrouter:openai/gpt-oss-20b:free
 LLM_EDITOR=fastrouter:openai/gpt-oss-120b:free,gemini
 ```
 
+### Storage
+Tweets, history, posted marks and stats are saved in Redis when these are set:
+```env
+KV_REST_API_URL=...
+KV_REST_API_TOKEN=...
+```
+On Vercel, add **Upstash for Redis** from the Marketplace (Storage tab), connect it to this
+project, then redeploy. Vercel sets both variables for you. Without them the app
+uses temporary files on Vercel, which are lost on every redeploy, and `.cache/` elsewhere.
+
 3. Run development server:
 ```bash
 npm run dev
