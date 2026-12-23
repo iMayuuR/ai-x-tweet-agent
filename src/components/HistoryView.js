@@ -82,7 +82,7 @@ export default function HistoryView({ onDateSelect, onRunSelect, historyDates, s
                     <svg className="w-5 h-5 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
                     </svg>
-                    Saved Sessions (Last 24h)
+                    Saved Sessions (Last 7 days)
                 </h3>
                 {localRuns.length === 0 ? (
                     <p className="text-slate-500 text-center py-6 text-sm">No saved sessions available</p>
