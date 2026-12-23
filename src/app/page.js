@@ -15,6 +15,7 @@ import Snackbar from "@/components/Snackbar";
 import StatsView from "@/components/StatsView";
 import HistoryView from "@/components/HistoryView";
 import SettingsView from "@/components/SettingsView";
+import { getXWeightedLength } from "@/lib/tweetText";
 
 export default function Home() {
     const [tweets, setTweets] = useState([]);
@@ -274,7 +275,7 @@ export default function Home() {
                 fetch('/api/mark', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ date, index, platform }),
+                    body: JSON.stringify({ date, index, platform, runId: selectedRunId || undefined }),
                 }).catch(err => {
                     console.error('Failed to mark as posted:', err);
                 });
@@ -352,30 +353,10 @@ export default function Home() {
         fetchSavedRuns();
     }, [fetchCached, fetchHistoryDates, fetchSavedRuns]);
 
-    const xCharCount = (text) => {
-        if (!text) return 0;
-        const urlRe = /https?:\/\/\S+|www\.\S+/gi;
-        const urls = [...text.matchAll(urlRe)];
-        if (!urls.length) return Array.from(text).length;
-
-        let total = 0;
-        let cursor = 0;
-        for (const match of urls) {
-            const start = match.index ?? 0;
-            const token = match[0] || "";
-            const end = start + token.length;
-            if (start > cursor) total += Array.from(text.slice(cursor, start)).length;
-            total += 23;
-            cursor = end;
-        }
-        if (cursor < text.length) total += Array.from(text.slice(cursor)).length;
-        return total;
-    };
-
     const avgXLength = tweets.length > 0
         ? Math.round(tweets.reduce((sum, t) => {
             const txt = typeof t === "string" ? t : t.text;
-            return sum + xCharCount(txt);
+            return sum + getXWeightedLength(txt);
         }, 0) / tweets.length)
         : 0;
 
