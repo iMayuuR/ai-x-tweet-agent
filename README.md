@@ -27,35 +27,47 @@ GITHUB_TOKEN=
 
 ### Choosing the AI model
 
-Without `LLM_PROVIDER`, FastRouter is used when `FASTROUTER_API_KEY` is set, with Gemini as the backup. Set `LLM_PROVIDER` to choose yourself:
+Set `GEMINI_API_KEY`, `FASTROUTER_API_KEY` or both. Each agent has a preferred provider and moves to the other one when that fails or its quota is used up:
 
-| `LLM_PROVIDER` | Required | Optional |
+| Agent | First | Backup | Own setting |
+|-------|-------|--------|-------------|
+| Curator | FastRouter | Gemini | `LLM_CURATOR` |
+| Writer | Gemini | FastRouter | `LLM_WRITER` |
+| Reviewer | FastRouter | Gemini | `LLM_REVIEWER` |
+| Rework | Gemini | FastRouter | `LLM_REWORK` |
+
+These are the providers:
+
+| Provider | Required | Optional |
 |----------------|----------|----------|
 | `gemini` | `GEMINI_API_KEY` | `GEMINI_MODEL` (default `gemini-3.8-flash`) |
 | `fastrouter` | `FASTROUTER_API_KEY` | `FASTROUTER_MODEL` (default: the free models below), `FASTROUTER_BASE_URL` |
 | `custom` | `CUSTOM_LLM_BASE_URL`, `CUSTOM_LLM_API_KEY`, `CUSTOM_LLM_MODEL` | |
 
-A comma-separated list is tried in order. `LLM_PROVIDER=fastrouter,gemini` uses FastRouter first and Gemini when FastRouter fails.
+`LLM_PROVIDER` is optional: a comma-separated list of providers to try after the preferred one. It cannot replace the preferred one; an agent's own setting can.
 
-FastRouter's free models need a paid credit balance above $1 and allow 10 requests per model per day ([details](https://docs.fastrouter.ai/explore-features/free-model-router)). One generation makes 3 requests, one per agent. Each agent starts with a different free model and moves to the next when one is used up, slow or gives a broken answer: `openai/gpt-oss-120b:free`, `openai/gpt-oss-20b:free`, `google/gemma4-26b:free`, `nvidia/nemotron-3-super:free` and `sarvam/sarvam-105b:free`.
+FastRouter's free models need a paid credit balance above $1 and allow 10 requests per model per day ([details](https://docs.fastrouter.ai/explore-features/free-model-router)). Gemini's free tier also has a small daily limit. One generation makes 4 requests, one per agent, and sometimes a second rework. On FastRouter each agent starts with a different free model and moves to the next when one is used up, slow or gives a broken answer: `openai/gpt-oss-120b:free`, `openai/gpt-oss-20b:free`, `google/gemma4-26b:free`, `nvidia/nemotron-3-super:free` and `sarvam/sarvam-105b:free`.
 
 ### How posts are made
 
 1. **Curator** picks the stories most likely to be shared from the live news and repo feeds.
 2. The app opens each story's page, and the README of a GitHub repo, for its facts and image, and drops dead links.
 3. **Writer** drafts two posts per story from those facts: a compact one with hashtags for X (280 characters) and a longer, story-style one for Threads (500 characters).
-4. **Editor** compares each draft with the facts and fixes or rejects it.
+4. The app looks each story up on GitHub (stars, forks, age, last push) and Hacker News (points and comments of the last 30 days).
+5. **Reviewer** uses those numbers to judge whether the story is a real hit, compares each post with the facts, and marks it ok, fix or reject.
+6. **Rework** has the last word on everything flagged: it rewrites the post or drops the story. The Settings screen shows what was dropped and why.
+
+The agents get up to 165 seconds in the worst case, so the routes ask Vercel for 180 seconds. That needs Fluid compute, which is on by default.
 
 When a link has no preview image, the app draws a card from the story's title and facts. X and Threads links cannot carry an image, so attach the card with **Share with image** (phones), **Copy image** or **Save**.
 
 The app adds the link, image and account tag from the story itself, so a model cannot invent them. Posts that are too long or contain numbers missing from the source are dropped, so a batch can have fewer than 10. So are posts that claim you tested or used something.
 
-Each agent can use its own model with `LLM_CURATOR`, `LLM_WRITER` and `LLM_EDITOR`, written as `provider` or `provider:model`:
+An agent's own setting replaces its whole list, so include a backup. Entries are `provider` or `provider:model`:
 
 ```env
-LLM_PROVIDER=gemini
-LLM_CURATOR=fastrouter:openai/gpt-oss-20b:free
-LLM_EDITOR=fastrouter:openai/gpt-oss-120b:free,gemini
+LLM_WRITER=gemini,fastrouter
+LLM_REVIEWER=fastrouter:openai/gpt-oss-120b:free,gemini
 ```
 
 ### Storage

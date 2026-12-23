@@ -9,8 +9,8 @@ AUTH_PASSWORD=your-secret-password
 # Required for the daily run
 CRON_SECRET=a-long-random-string
 
-# Pick the AI provider: gemini, fastrouter or custom. A comma-separated list is tried in order.
-# If this is not set, FastRouter is used when its key is set, then Gemini.
+# With both keys set, Gemini writes and reworks, FastRouter curates and reviews, and each backs up the other.
+# LLM_PROVIDER adds or orders the backups: gemini, fastrouter or custom, separated by commas.
 # LLM_PROVIDER=fastrouter,gemini
 
 # Google Gemini
@@ -26,15 +26,17 @@ GEMINI_API_KEY=your-gemini-api-key
 # CUSTOM_LLM_API_KEY=your-api-key
 # CUSTOM_LLM_MODEL=model-id
 
-# Optional: a different model for each agent, as provider:model
+# Optional: choose the models of one agent, as provider or provider:model, in order
 # LLM_CURATOR=fastrouter:openai/gpt-oss-20b:free
-# LLM_WRITER=gemini
-# LLM_EDITOR=fastrouter:openai/gpt-oss-120b:free,gemini`;
+# LLM_WRITER=gemini,fastrouter
+# LLM_REVIEWER=fastrouter:openai/gpt-oss-120b:free,gemini
+# LLM_REWORK=gemini,fastrouter`;
 
 const AGENTS = {
     curator: "Picks the stories",
     writer: "Writes the posts",
-    editor: "Checks the facts",
+    reviewer: "Checks stories and posts with live web data",
+    rework: "Fixes or drops what was flagged",
 };
 
 function Card({ title, children }) {
@@ -60,7 +62,7 @@ function LastGeneration({ generation }) {
         return <p className="text-sm text-slate-400">Nothing generated in the last 7 days. Generate a batch to see its tokens and models here.</p>;
     }
 
-    const { at, trigger, postCount, durationMs, inputTokens, outputTokens, error, calls } = generation;
+    const { at, trigger, postCount, durationMs, inputTokens, outputTokens, error, calls, review } = generation;
     const when = new Date(at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
     return (
         <>
@@ -90,7 +92,23 @@ function LastGeneration({ generation }) {
                     </li>
                 ))}
             </ul>
+            {review && <ReviewReport review={review} />}
         </>
+    );
+}
+
+function ReviewReport({ review: { checked, reworked, dropped } }) {
+    return (
+        <div className="text-sm border-t border-slate-700 pt-3 mt-0.5">
+            <p className="text-white">
+                {checked} reviewed, {reworked} reworked, {dropped.length} dropped
+            </p>
+            {dropped.map(({ title, reason }, index) => (
+                <p key={index} className="text-slate-400 mt-2 break-words">
+                    <span className="text-slate-300">{title}</span>: {reason}
+                </p>
+            ))}
+        </div>
     );
 }
 
@@ -176,7 +194,7 @@ export default function SettingsView() {
 
             <Card title="AI provider and models">
                 <p className="text-sm text-slate-400 mb-4">
-                    {providers.length ? `Using ${providers.join(", then ")}.` : "No AI provider is ready yet."} Each agent
+                    {providers.length ? `Using ${providers.join(" and ")}.` : "No AI provider is ready yet."} Each agent
                     starts with its first model and moves to a backup when that fails.
                 </p>
                 <ul className="text-sm">

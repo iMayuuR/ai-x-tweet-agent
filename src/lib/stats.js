@@ -27,10 +27,11 @@ const sum = (items, pick) => items.reduce((total, item) => total + (pick(item) |
 const callTokens = (call) => (call.inputTokens || 0) + (call.outputTokens || 0);
 
 /**
- * Save how a generation went. `calls` are the model calls reported by askModel().
+ * Save how a generation went. `calls` are the model calls reported by askModel(), and `review`
+ * is what the reviewer and rework agents did.
  * Never throws, so a stats problem can't lose a finished batch.
  */
-export async function recordGeneration({ trigger, startedAt, postCount, error = null, calls }) {
+export async function recordGeneration({ trigger, startedAt, postCount, error = null, calls, review = null }) {
     const generation = {
         id: `gen_${startedAt}_${Math.random().toString(36).slice(2, 8)}`,
         at: new Date(startedAt).toISOString(),
@@ -41,6 +42,7 @@ export async function recordGeneration({ trigger, startedAt, postCount, error = 
         inputTokens: sum(calls, (call) => call.inputTokens),
         outputTokens: sum(calls, (call) => call.outputTokens),
         calls,
+        review,
     };
 
     try {

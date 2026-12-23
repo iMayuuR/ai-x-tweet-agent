@@ -59,7 +59,7 @@ test("askModel reports the tokens of every attempt, for both API formats", async
         if (text === "bad") throw new Error("unusable");
         return text;
     };
-    assert.equal(await askModel({ prompt: "hi", agent: "writer", parse, timeoutMs: 9000, onCall: (item) => calls.push(item) }), "good");
+    assert.equal(await askModel({ prompt: "hi", agent: "curator", parse, timeoutMs: 9000, onCall: (item) => calls.push(item) }), "good");
     assert.deepEqual(
         calls.map(({ provider, ok, inputTokens, outputTokens }) => [provider, ok, inputTokens, outputTokens]),
         [["FastRouter", false, 10, 4], ["Google Gemini", true, 7, 5]]

@@ -52,16 +52,17 @@ export function isAiText(text = "") {
     return AI_RE.test(text.replace(/_/g, " "));
 }
 
-/**
- * Bought stars are common on brand-new AI repos. Real launches also collect forks and contain code.
- */
+/** Bought stars are common on brand-new AI repos. Real launches also collect forks. */
+export function hasSuspiciousStars(repo) {
+    return repo.stargazers_count >= 100 && repo.forks_count / repo.stargazers_count < 0.02;
+}
+
 export function isCredibleRepo(repo) {
     const text = `${repo.name} ${repo.description || ""} ${(repo.topics || []).join(" ")}`.replace(/[-_]/g, " ");
     if (!repo.description || BLOCKED_RE.test(text)) return false;
     if (!isMostlyLatin(repo.description)) return false;
     if (repo.fork || repo.archived || repo.size < 100) return false;
-    if (repo.stargazers_count >= 100 && repo.forks_count / repo.stargazers_count < 0.02) return false;
-    return true;
+    return !hasSuspiciousStars(repo);
 }
 
 /** "Open source alternative to OpenAI Skydive" -> "Skydive" */
@@ -69,7 +70,7 @@ export function getClonedProduct(description = "") {
     return description.match(ALTERNATIVE_RE)?.[1] || null;
 }
 
-async function searchRepos(query) {
+export async function searchRepos(query) {
     const headers = {
         "User-Agent": "ai-x-tweet-agent/1.0",
         Accept: "application/vnd.github+json",

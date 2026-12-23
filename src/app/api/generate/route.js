@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { runGeneration } from "@/lib/generation";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60; // generateTweets() budgets its own time to stay under this
+export const maxDuration = 180; // generateTweets() budgets its own time to stay under this
 
 /**
  * POST /api/generate

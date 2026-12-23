@@ -3,14 +3,18 @@
  *
  * LLM_PROVIDER picks the provider, optionally with a model: "fastrouter" or
  * "fastrouter:openai/gpt-oss-120b:free". A comma-separated list is tried in order.
- * With no LLM_PROVIDER, FastRouter is used when its key is set, then Gemini.
- * LLM_CURATOR, LLM_WRITER and LLM_EDITOR take the same format and override it for one agent.
+ * Each agent asks its preferred provider first, then those of LLM_PROVIDER, then any other with a key.
+ * LLM_CURATOR, LLM_WRITER, LLM_REVIEWER and LLM_REWORK take the same format and replace all of that
+ * for one agent.
  */
 
-const AGENT_ENVS = {
-    curator: "LLM_CURATOR",
-    writer: "LLM_WRITER",
-    editor: "LLM_EDITOR",
+// Gemini's free tier allows few requests a day, so it gets the two agents that write the final text.
+// The reviewer runs on another provider than the writer, so that no model checks its own work.
+const AGENTS = {
+    curator: { env: "LLM_CURATOR", prefers: "fastrouter" },
+    writer: { env: "LLM_WRITER", prefers: "gemini" },
+    reviewer: { env: "LLM_REVIEWER", prefers: "fastrouter", temperature: 0.2 }, // Judging needs no creativity
+    rework: { env: "LLM_REWORK", prefers: "gemini" },
 };
 
 // Free models have a small daily quota each, so every agent starts with a different one and
@@ -30,9 +34,15 @@ const FASTROUTER_FREE_MODELS = {
         "openai/gpt-oss-20b:free",
         ...FASTROUTER_SLOW_MODELS,
     ],
-    editor: [
+    reviewer: [
         "openai/gpt-oss-120b:free",
+        "openai/gpt-oss-20b:free",
         "google/gemma4-26b:free",
+        ...FASTROUTER_SLOW_MODELS,
+    ],
+    rework: [
+        "google/gemma4-26b:free",
+        "openai/gpt-oss-120b:free",
         "openai/gpt-oss-20b:free",
         ...FASTROUTER_SLOW_MODELS,
     ],
@@ -121,18 +131,26 @@ function splitList(value) {
     return [...new Set(value.split(",").map((entry) => entry.trim()).filter(Boolean))];
 }
 
-function getDefaultProviders() {
-    const withKey = ["fastrouter", "gemini"].filter((name) => readEnv(PROVIDERS[name].apiKeyEnv));
-    return withKey.join(",") || "gemini";
+const getProviderName = (entry) => entry.split(":")[0].trim().toLowerCase();
+
+/** The preferred provider first, then LLM_PROVIDER in its own order, then the other providers with a key. */
+function getDefaultEntries(prefers) {
+    const chosen = splitList(readEnv("LLM_PROVIDER"));
+    const names = chosen.map(getProviderName);
+    const others = ["fastrouter", "gemini"].filter((name) => !names.includes(name) && readEnv(PROVIDERS[name].apiKeyEnv));
+    const entries = [...chosen, ...others];
+    const isPreferred = (entry) => getProviderName(entry) === prefers;
+    const ordered = [...entries.filter(isPreferred), ...entries.filter((entry) => !isPreferred(entry))];
+    return ordered.length ? ordered : ["gemini"];
 }
 
 /** Ordered provider and model choices for an agent. Model ids can contain colons. */
 function getChoices(agent) {
-    const setting = readEnv(AGENT_ENVS[agent]) || readEnv("LLM_PROVIDER") || getDefaultProviders();
-    return splitList(setting).flatMap((entry) => {
-        const [first, ...rest] = entry.split(":");
-        const name = first.trim().toLowerCase();
-        const model = rest.join(":").trim();
+    const { env, prefers } = AGENTS[agent];
+    const setting = readEnv(env);
+    return (setting ? splitList(setting) : getDefaultEntries(prefers)).flatMap((entry) => {
+        const name = getProviderName(entry);
+        const model = entry.split(":").slice(1).join(":").trim();
         if (model || !Object.hasOwn(PROVIDERS, name)) return [{ name, model }];
 
         const { modelEnv, defaultModels } = PROVIDERS[name];
@@ -176,12 +194,12 @@ function getActiveProviders(agent) {
 
 /** Throws a readable error when an agent has no provider it can use. */
 export function assertLLMConfigured() {
-    Object.keys(AGENT_ENVS).forEach(getActiveProviders);
+    Object.keys(AGENTS).forEach((agent) => getActiveProviders(agent));
 }
 
 /** The models of each agent, in order, for the settings screen. Never includes keys. */
 export function getLLMStatus() {
-    return Object.keys(AGENT_ENVS).map((agent) => ({
+    return Object.keys(AGENTS).map((agent) => ({
         agent,
         models: getChoices(agent).map((choice) => {
             if (!Object.hasOwn(PROVIDERS, choice.name)) {
@@ -208,11 +226,11 @@ async function postJson(provider, url, { headers, body, signal }) {
     return response.json();
 }
 
-async function requestGemini(provider, { prompt, signal }) {
-    // Gemini 3 and later think by default. Low keeps three agents inside the time limit.
+async function requestGemini(provider, { prompt, signal, temperature }) {
+    // Gemini 3 and later think by default. Low keeps all agents inside the time limit.
     const isGemini2 = provider.model.startsWith("gemini-2");
     const tuning = isGemini2
-        ? { temperature: TEMPERATURE, topP: TOP_P, topK: 40 }
+        ? { temperature, topP: TOP_P, topK: 40 }
         : { thinkingConfig: { thinkingLevel: "low" } };
     const data = await postJson(provider, `${provider.baseUrl}/models/${provider.model}:generateContent`, {
         headers: { "x-goog-api-key": provider.apiKey },
@@ -241,14 +259,14 @@ async function requestGemini(provider, { prompt, signal }) {
     };
 }
 
-async function requestChatCompletion(provider, { prompt, signal }) {
+async function requestChatCompletion(provider, { prompt, signal, temperature }) {
     const data = await postJson(provider, `${provider.baseUrl}/chat/completions`, {
         headers: { Authorization: `Bearer ${provider.apiKey}` },
         signal,
         body: {
             model: provider.model,
             messages: [{ role: "user", content: prompt }],
-            temperature: TEMPERATURE,
+            temperature,
             top_p: TOP_P,
             max_tokens: MAX_OUTPUT_TOKENS,
             stream: false,
@@ -285,6 +303,7 @@ export async function askModel({ prompt, agent, parse, timeoutMs, onCall = () =>
     const failures = [];
     const skippedProviders = new Set();
     const providers = getActiveProviders(agent);
+    const { temperature = TEMPERATURE } = AGENTS[agent];
 
     for (const [index, provider] of providers.entries()) {
         if (skippedProviders.has(provider.name)) continue;
@@ -299,7 +318,7 @@ export async function askModel({ prompt, agent, parse, timeoutMs, onCall = () =>
         const report = (ok) =>
             onCall({ agent, provider: provider.label, model: provider.model, ok, durationMs: Date.now() - startedAt, ...tokens });
         try {
-            const { text, ...used } = await provider.request(provider, { prompt, signal });
+            const { text, ...used } = await provider.request(provider, { prompt, signal, temperature });
             Object.assign(tokens, used);
             if (!text) throw new LLMError(`${provider.label} returned an empty response. Try again.`);
 
