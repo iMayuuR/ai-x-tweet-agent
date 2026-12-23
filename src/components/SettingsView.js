@@ -5,6 +5,9 @@ import { useState, useEffect } from "react";
 const ENV_TEMPLATE = `# Required: App Authentication Password
 AUTH_PASSWORD=your-secret-password
 
+# Required for the daily run
+CRON_SECRET=a-long-random-string
+
 # Pick the AI provider: gemini (default), fastrouter or custom.
 # A comma-separated list is tried in order, e.g. fastrouter,gemini
 LLM_PROVIDER=gemini

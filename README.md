@@ -17,7 +17,11 @@ npm install
 ```env
 GEMINI_API_KEY=your_gemini_api_key
 AUTH_PASSWORD=your_secret_password
+CRON_SECRET=a_long_random_string
 ```
+
+`AUTH_PASSWORD` is required in production. It also signs the login cookie, so changing it signs everyone out.
+`CRON_SECRET` is required for the daily run at `/api/cron`. Vercel sends it automatically once it is set in the project's environment variables.
 
 ### Choosing the AI model
 

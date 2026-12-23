@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
+import { getXWeightedLength, X_MAX_TWEET_LENGTH } from "@/lib/tweetText";
 
 const PLATFORMS = {
     x: {
@@ -93,31 +94,10 @@ export default function TweetCard({
         return withoutEmoji.replace(/\s+/g, " ").trim().length;
     }
 
-    function xLength(text) {
-        const value = typeof text === "string" ? text : "";
-        if (!value) return 0;
-        const urlRe = /https?:\/\/\S+|www\.\S+/gi;
-        const urls = [...value.matchAll(urlRe)];
-        if (!urls.length) return Array.from(value).length;
-
-        let total = 0;
-        let cursor = 0;
-        for (const match of urls) {
-            const start = match.index ?? 0;
-            const token = match[0] || "";
-            const end = start + token.length;
-            if (start > cursor) total += Array.from(value.slice(cursor, start)).length;
-            total += 23;
-            cursor = end;
-        }
-        if (cursor < value.length) total += Array.from(value.slice(cursor)).length;
-        return total;
-    }
-
     const rawCharCount = tweetText.length;
     const effectiveCharCount = coreCharCount(tweetText);
-    const xCharCount = xLength(tweetText);
-    const isWarning = xCharCount > 280;
+    const xCharCount = getXWeightedLength(tweetText);
+    const isWarning = xCharCount > X_MAX_TWEET_LENGTH;
 
     function freshnessHoursLabel(value) {
         if (!value || typeof value !== "string") return "1h";
@@ -310,7 +290,7 @@ export default function TweetCard({
                             title={`Raw: ${rawCharCount} | Core: ${effectiveCharCount}`}
                             className={`text-xs font-mono ${isWarning ? "text-red-400 font-bold" : "text-slate-500"}`}
                         >
-                            {xCharCount}/280
+                            {xCharCount}/{X_MAX_TWEET_LENGTH}
                         </span>
                     </div>
                 </div>

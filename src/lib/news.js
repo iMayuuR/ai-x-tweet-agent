@@ -1,3 +1,5 @@
+const NEWS_TIMEOUT_MS = 10000;
+
 /**
  * Calculate relative time string.
  */
@@ -586,9 +588,10 @@ function parseAtomLink(entry) {
 /**
  * Fetch Product Hunt feed for very recent launches.
  */
-async function fetchProductHuntFeed(limit = 20) {
+async function fetchProductHuntFeed(limit = 20, signal) {
     try {
         const response = await fetch("https://www.producthunt.com/feed", {
+            signal,
             next: { revalidate: 900 },
             headers: {
                 "User-Agent": "ai-x-tweet-agent/1.0",
@@ -626,9 +629,10 @@ async function fetchProductHuntFeed(limit = 20) {
 /**
  * Fetch Show HN stories that often contain tool launches.
  */
-async function fetchHackerNews(limit = 25) {
+async function fetchHackerNews(limit = 25, signal) {
     try {
         const topRes = await fetch("https://hacker-news.firebaseio.com/v0/showstories.json", {
+            signal,
             next: { revalidate: 300 },
         });
         const topIds = await topRes.json();
@@ -637,6 +641,7 @@ async function fetchHackerNews(limit = 25) {
         const items = await Promise.all(
             slice.map((id) =>
                 fetch(`https://hacker-news.firebaseio.com/v0/item/${id}.json`, {
+                    signal,
                     next: { revalidate: 1800 },
                 }).then((response) => response.json())
             )
@@ -660,9 +665,10 @@ async function fetchHackerNews(limit = 25) {
 /**
  * Fetch top new Ask HN posts for AI tools discussions
  */
-async function fetchHackerNewsAsk(limit = 10) {
+async function fetchHackerNewsAsk(limit = 10, signal) {
     try {
         const askRes = await fetch("https://hacker-news.firebaseio.com/v0/askstories.json", {
+            signal,
             next: { revalidate: 600 },
         });
         const askIds = await askRes.json();
@@ -671,6 +677,7 @@ async function fetchHackerNewsAsk(limit = 10) {
         const items = await Promise.all(
             slice.map((id) =>
                 fetch(`https://hacker-news.firebaseio.com/v0/item/${id}.json`, {
+                    signal,
                     next: { revalidate: 1800 },
                 }).then((r) => r.json())
             )
@@ -694,7 +701,7 @@ async function fetchHackerNewsAsk(limit = 10) {
 /**
  * Fetch newly pushed AI repositories in last 24h from GitHub.
  */
-async function fetchGitHubAITools(limit = 20) {
+async function fetchGitHubAITools(limit = 20, signal) {
     const results = [];
     const now = new Date();
     const last24hDate = new Date(now.getTime() - 86400000).toISOString().split('.')[0] + 'Z';
@@ -717,6 +724,7 @@ async function fetchGitHubAITools(limit = 20) {
             try {
                 const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&sort=updated&order=desc&per_page=15`;
                 const response = await fetch(url, {
+                    signal,
                     next: { revalidate: 900 },
                     headers: {
                         "User-Agent": "ai-x-tweet-agent/1.0",
@@ -762,7 +770,7 @@ async function fetchGitHubAITools(limit = 20) {
 /**
  * Fetch GitHub trending repos for AI category
  */
-async function fetchGitHubTrending(limit = 20) {
+async function fetchGitHubTrending(limit = 20, signal) {
     const results = [];
     const queries = [
         "ai OR llm OR gpt OR chatbot created:>2024",
@@ -777,6 +785,7 @@ async function fetchGitHubTrending(limit = 20) {
         try {
             const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&sort=stars&order=desc&per_page=15`;
             const response = await fetch(url, {
+                signal,
                 next: { revalidate: 1800 },
                 headers: {
                     "User-Agent": "ai-x-tweet-agent/1.0",
@@ -818,7 +827,7 @@ async function fetchGitHubTrending(limit = 20) {
 /**
  * Fetch newly created AI repos from last 7 days
  */
-async function fetchGitHubFreshRepos(limit = 20) {
+async function fetchGitHubFreshRepos(limit = 20, signal) {
     const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().split("T")[0];
     const results = [];
 
@@ -829,6 +838,7 @@ async function fetchGitHubFreshRepos(limit = 20) {
             const query = `topic:${topic} created:>=${oneDayAgo} stars:>5`;
             const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&sort=created&order=desc&per_page=12`;
             const response = await fetch(url, {
+                signal,
                 next: { revalidate: 3600 },
                 headers: {
                     "User-Agent": "ai-x-tweet-agent/1.0",
@@ -903,11 +913,12 @@ async function fetchGoogleNewsFallback(limit = 20) {
     }
 }
 
-async function fetchCommunityRssToolSignals() {
+async function fetchCommunityRssToolSignals(signal) {
     const feeds = await Promise.all(
         COMMUNITY_RSS_SOURCES.map(async ({ source, url, limit }) => {
             try {
                 const response = await fetch(url, {
+                    signal,
                     next: { revalidate: 1800 },
                     headers: {
                         "User-Agent": "ai-x-tweet-agent/1.0",
@@ -1093,14 +1104,16 @@ function prioritizeSources(items = []) {
  * Returns empty array if no fresh content - caller should handle this.
  */
 export async function getTrendingNews() {
+    // Shared by every request below, so one slow source can't use up the time Gemini needs.
+    const signal = AbortSignal.timeout(NEWS_TIMEOUT_MS);
     const [productHunt, hackerNews, hackerAsk, githubSignals, githubTrending, githubFresh, communitySignals] = await Promise.all([
-        fetchProductHuntFeed(20),
-        fetchHackerNews(25),
-        fetchHackerNewsAsk(10),
-        fetchGitHubAITools(25),
-        fetchGitHubTrending(20),
-        fetchGitHubFreshRepos(20),
-        fetchCommunityRssToolSignals(),
+        fetchProductHuntFeed(20, signal),
+        fetchHackerNews(25, signal),
+        fetchHackerNewsAsk(10, signal),
+        fetchGitHubAITools(25, signal),
+        fetchGitHubTrending(20, signal),
+        fetchGitHubFreshRepos(20, signal),
+        fetchCommunityRssToolSignals(signal),
     ]);
 
     const now = Date.now() / 1000;

@@ -1,4 +1,4 @@
-import { store } from "./storage";
+import { store } from "./storage.js";
 
 const DAYS = "days"; // date -> { tweets, generatedAt }
 const RUNS = "runs"; // run id -> run snapshot

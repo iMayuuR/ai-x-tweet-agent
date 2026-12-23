@@ -3,7 +3,7 @@ import { generateTweets } from "@/lib/agents";
 import { cacheTweets } from "@/lib/cache";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60; // The agents share a budget just under this
+export const maxDuration = 60; // generateTweets() budgets its own time to stay under this
 
 /**
  * POST /api/generate
@@ -40,7 +40,7 @@ export async function POST(request) {
                 success: false,
                 error: error.message || "Failed to generate tweets",
             },
-            { status: 500 }
+            { status: error.status || 500 }
         );
     }
 }

@@ -16,6 +16,7 @@ const DEFAULT_PROVIDER = "gemini";
 const TEMPERATURE = 0.9;
 const TOP_P = 0.95;
 const MAX_OUTPUT_TOKENS = 8192;
+const GEMINI_MAX_OUTPUT_TOKENS = 16384; // Includes thinking tokens
 const DEFAULT_TIMEOUT_MS = 55000;
 const ERROR_BODY_LIMIT = 500;
 
@@ -47,13 +48,36 @@ const PROVIDERS = {
     },
 };
 
+/**
+ * A failure with a message that is safe to show in the UI.
+ * `status` is the HTTP status our own API should answer with, not the provider's.
+ */
 export class LLMError extends Error {
-    constructor(message, { provider, status = null } = {}) {
-        super(message);
+    constructor(message, { status = 502, cause } = {}) {
+        super(message, { cause });
         this.name = "LLMError";
-        this.provider = provider;
         this.status = status;
     }
+}
+
+function toHttpError({ label, apiKeyEnv, model }, status, body) {
+    const cause = new Error(`${label} API error (${status}): ${body}`);
+    if (status === 401 || status === 403 || /API_KEY_INVALID|API key not valid/i.test(body)) {
+        return new LLMError(`${label} rejected the API key. Check ${apiKeyEnv}.`, { cause });
+    }
+    if (status === 402) {
+        return new LLMError(`${label} needs more credit. Its free models can need a paid balance too.`, { cause });
+    }
+    if (status === 404) {
+        return new LLMError(`${label} doesn't offer the model "${model}" for this key.`, { cause });
+    }
+    if (status === 429) {
+        return new LLMError(`The ${label} quota or rate limit has been reached. Try again later.`, { status: 503, cause });
+    }
+    if (status >= 500) {
+        return new LLMError(`${label} is down or overloaded right now. Try again in a few minutes.`, { status: 503, cause });
+    }
+    return new LLMError(`${label} rejected the request (error ${status}).`, { cause });
 }
 
 function readEnv(name) {
@@ -81,7 +105,7 @@ function resolveProvider({ name, model: chosenModel }) {
     if (!model) missing.push(provider.modelEnv);
     if (!baseUrl) missing.push(provider.baseUrlEnv);
 
-    return { name, label: provider.label, request: provider.request, apiKey, model, baseUrl, missing };
+    return { name, apiKeyEnv: provider.apiKeyEnv, label: provider.label, request: provider.request, apiKey, model, baseUrl, missing };
 }
 
 /** Providers for an agent that are ready to use, in order. Throws when there are none. */
@@ -132,10 +156,7 @@ async function postJson(provider, url, { headers, body, signal }) {
 
     if (!response.ok) {
         const errorText = (await response.text()).slice(0, ERROR_BODY_LIMIT);
-        throw new LLMError(`${provider.label} API error (${response.status}): ${errorText}`, {
-            provider: provider.name,
-            status: response.status,
-        });
+        throw toHttpError(provider, response.status, errorText);
     }
     return response.json();
 }
@@ -157,7 +178,7 @@ async function requestGemini(provider, { prompt, signal }) {
                 { category: "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold: "BLOCK_NONE" },
                 { category: "HARM_CATEGORY_DANGEROUS_CONTENT", threshold: "BLOCK_NONE" },
             ],
-            generationConfig: { maxOutputTokens: MAX_OUTPUT_TOKENS, ...tuning },
+            generationConfig: { maxOutputTokens: GEMINI_MAX_OUTPUT_TOKENS, ...tuning },
         },
     });
 
@@ -201,7 +222,7 @@ export async function generateText({ prompt, agent, timeoutMs = DEFAULT_TIMEOUT_
         try {
             const text = await provider.request(provider, { prompt, signal });
             if (!text) {
-                throw new LLMError(`No content in ${provider.label} response`, { provider: provider.name });
+                throw new LLMError(`${provider.label} returned an empty response. Try again.`);
             }
             return { text, provider: provider.name, model: provider.model };
         } catch (error) {
@@ -209,17 +230,15 @@ export async function generateText({ prompt, agent, timeoutMs = DEFAULT_TIMEOUT_
                 ? error
                 : new LLMError(
                     signal.aborted
-                        ? `${provider.label} timed out after ${Math.round(share / 1000)}s`
-                        : `${provider.label} request failed: ${error.message}`,
-                    { provider: provider.name }
+                        ? `${provider.label} took too long to respond. Try again in a few minutes.`
+                        : `Couldn't reach ${provider.label}. Try again in a few minutes.`,
+                    { status: signal.aborted ? 504 : 503, cause: error }
                 );
-            console.warn(`[LLM] ${provider.name} (${provider.model}) failed: ${failure.message}`);
+            console.warn(`[LLM] ${provider.name} (${provider.model}) failed: ${failure.cause?.message || failure.message}`);
             errors.push(failure);
         }
     }
 
     if (errors.length === 1) throw errors[0];
-    throw new LLMError(errors.map((error) => error.message).join(" | "), {
-        provider: errors.map((error) => error.provider).join(","),
-    });
+    throw new LLMError(errors.map((error) => error.message).join(" "), { status: errors.at(-1).status });
 }

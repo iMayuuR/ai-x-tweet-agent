@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
+import { SESSION_COOKIE, isAuthDisabled, verifySessionToken } from "@/lib/session";
 
-export function middleware(request) {
+export async function middleware(request) {
     const { pathname } = request.nextUrl;
 
-    // Allow public paths
+    // Allow public paths (/api/cron checks CRON_SECRET itself)
     const publicPaths = ["/login", "/api/auth", "/api/cron", "/api/daily", "/api/config"];
-    if (publicPaths.some((p) => pathname.startsWith(p))) {
+    if (publicPaths.some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
         return NextResponse.next();
     }
 
@@ -20,10 +21,17 @@ export function middleware(request) {
         return NextResponse.next();
     }
 
-    // Check auth cookie
-    const authToken = request.cookies.get("auth_token");
+    // Check that the session cookie was signed by us and hasn't expired
+    const token = request.cookies.get(SESSION_COOKIE)?.value;
 
-    if (!authToken || authToken.value !== "authenticated") {
+    if (!isAuthDisabled() && !(await verifySessionToken(token))) {
+        if (pathname.startsWith("/api/")) {
+            return NextResponse.json(
+                { success: false, error: "Please sign in again" },
+                { status: 401 }
+            );
+        }
+
         const loginUrl = new URL("/login", request.url);
         return NextResponse.redirect(loginUrl);
     }
