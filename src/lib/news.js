@@ -484,6 +484,14 @@ const COMMUNITY_RSS_SOURCES = [
 
 const MIN_TODAY_ITEMS = 15;
 
+// Show HN covers every topic, so its posts must name AI themselves.
+const AI_TOPIC_RE = /\b(ai|a\.i\.|genai|llms?|gpt\S*|chatgpt|claude|codex|gemini|copilot|openai|anthropic|mistral|deepseek|qwen|llama|gemma|mcp|rag|agents?|agentic|chatbots?|diffusion|machine learning|neural|(frontier|language|vision|reasoning|local|open) models?)\b/i;
+
+function isRelevantNews({ title, source }) {
+    if (source === "HackerNews" && !AI_TOPIC_RE.test(title || "")) return false;
+    return isToolSignalTitle(title, source) || isIndustryNews(title, source);
+}
+
 function isToolSignalTitle(title, source = "") {
     const normalized = (title || "").toLowerCase();
     if (!normalized) return false;
@@ -619,36 +627,6 @@ async function fetchHackerNews(limit = 25) {
 }
 
 /**
- * Fetch top new Ask HN posts for AI tools discussions
- */
-async function fetchHackerNewsAsk(limit = 10) {
-    try {
-        const askRes = await fetchFresh("https://hacker-news.firebaseio.com/v0/askstories.json");
-        const askIds = await askRes.json();
-        const slice = askIds.slice(0, limit);
-
-        const items = await Promise.all(
-            slice.map((id) =>
-                fetchFresh(`https://hacker-news.firebaseio.com/v0/item/${id}.json`).then((r) => r.json())
-            )
-        );
-
-        return items
-            .filter((item) => item && !item.deleted)
-            .map((item) => ({
-                title: `[AskHN] ${item.title}`,
-                url: `https://news.ycombinator.com/item?id=${item.id}`,
-                source: "HackerNews-Ask",
-                timeAgo: getTimeAgo(item.time),
-                timestamp: item.time,
-            }));
-    } catch (error) {
-        console.error("HackerNews Ask fetch error:", error);
-        return [];
-    }
-}
-
-/**
  * Google News fallback if direct tool sources are sparse.
  */
 async function fetchGoogleNewsFallback(limit = 20) {
@@ -747,7 +725,6 @@ async function fetchCommunityRssToolSignals() {
 function diversifyBySource(items = []) {
     const caps = {
         HackerNews: 10,
-        "HackerNews-Ask": 5,
         "Devto-AI": 8,
         "Devto-ML": 7,
         "Devto-GPT": 5,
@@ -808,6 +785,7 @@ function diversifyBySource(items = []) {
     return picked;
 }
 
+// Labs and the tech press lead: their news is what people share.
 const SOURCE_WEIGHTS = {
     HackerNews: 92,
     "Reddit-LocalLLaMA": 88,
@@ -831,18 +809,18 @@ const SOURCE_WEIGHTS = {
     "Devto-AITools": 84,
     "Devto-MCP": 86,
     "Devto-GPT": 76,
-    "OpenAI-News": 72,
-    "GoogleAI-Blog": 72,
-    "Anthropic-News": 72,
-    "Mistral-Blog": 74,
-    "DeepSeek-Blog": 76,
-    "HuggingFace-Blog": 72,
+    "OpenAI-News": 100,
+    "GoogleAI-Blog": 98,
+    "Anthropic-News": 100,
+    "Mistral-Blog": 96,
+    "DeepSeek-Blog": 98,
+    "HuggingFace-Blog": 88,
     TowardsDataScience: 68,
     AnalyticsVidhya: 66,
-    "VentureBeat-AI": 60,
-    "TheVerge-AI": 58,
-    "TechCrunch-AI": 56,
-    "ArsTechnica-AI": 54,
+    "VentureBeat-AI": 86,
+    "TheVerge-AI": 90,
+    "TechCrunch-AI": 90,
+    "ArsTechnica-AI": 86,
     GoogleNewsFallback: 40,
 };
 
@@ -851,24 +829,22 @@ const SOURCE_WEIGHTS = {
  * Returns an empty array if nothing recent was found - the caller should handle this.
  */
 export async function getTrendingNews({ usedTexts = [] } = {}) {
-    const [breakouts, hackerNews, hackerAsk, communitySignals] = await Promise.all([
+    const [breakouts, hackerNews, communitySignals] = await Promise.all([
         getBreakoutSignals(),
         fetchHackerNews(25),
-        fetchHackerNewsAsk(10),
         fetchCommunityRssToolSignals(),
     ]);
 
     const allItems = [
         ...breakouts,
         ...hackerNews,
-        ...hackerAsk,
         ...communitySignals,
     ];
 
     const select = (items) =>
         selectFreshItems(items, {
             usedTexts,
-            isRelevant: (item) => isToolSignalTitle(item.title, item.source) || isIndustryNews(item.title, item.source),
+            isRelevant: isRelevantNews,
             sourceWeight: (source) => SOURCE_WEIGHTS[source] || 50,
         });
 
