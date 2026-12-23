@@ -32,7 +32,8 @@ function normalizeTweet(tweet) {
     }
 
     return {
-        text: tweet?.text || "",
+        text: tweet?.text || "", // The post for X
+        threadsText: tweet?.threadsText || null,
         sourceAge: tweet?.sourceAge || "1h ago",
         posted: Boolean(tweet?.posted),
         postedTo: Array.isArray(tweet?.postedTo) ? tweet.postedTo : [],

@@ -15,6 +15,7 @@ import Snackbar from "@/components/Snackbar";
 import StatsView from "@/components/StatsView";
 import HistoryView from "@/components/HistoryView";
 import SettingsView from "@/components/SettingsView";
+import { buildDeepLink } from "@/lib/platforms";
 import { getXWeightedLength } from "@/lib/tweetText";
 
 export default function Home() {
@@ -258,12 +259,7 @@ export default function Home() {
 
         try {
             // Build deep link URL directly on client (opens immediately, avoids popup blocker)
-            let deepLinkUrl = '';
-            if (platform === 'x') {
-                deepLinkUrl = `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}`;
-            } else if (platform === 'threads') {
-                deepLinkUrl = `https://www.threads.net/intent/post?text=${encodeURIComponent(text)}`;
-            }
+            const deepLinkUrl = buildDeepLink(platform, text);
 
             // Open URL immediately in new tab (synchronous, triggered by user click)
             if (deepLinkUrl) {
@@ -426,7 +422,7 @@ export default function Home() {
                                     </svg>
                                 </div>
                                 <h2 className="empty-title">No tweets yet</h2>
-                                <p className="empty-subtitle">Generate 10 fresh AI tools tweets based on today&apos;s launches and updates</p>
+                                <p className="empty-subtitle">Generate fresh AI posts for X and Threads from today&apos;s launches and trending repos</p>
                                 <button className="btn btn-generate" onClick={handleGenerate}>
                                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                         <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
@@ -483,7 +479,7 @@ export default function Home() {
                                 <div className="tweets-grid">
                                     {tweets.map((tweet, index) => (
                                         <TweetCard
-                                            key={index}
+                                            key={`${generatedAt}-${index}`}
                                             tweet={tweet}
                                             index={index}
                                             date={date}

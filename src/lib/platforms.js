@@ -1,3 +1,5 @@
+import { removeBlankLines } from "./tweetText.js";
+
 /**
  * Multi-Platform Social Media Posting Library
  * Supports: X/Twitter (web intent), Threads (deep link)
@@ -64,18 +66,17 @@ export function getPlatformSupport() {
  * Opens Twitter's web composer with pre-filled text
  */
 export function buildXWebIntent(text) {
-  const encoded = encodeURIComponent(text);
-  return `https://twitter.com/intent/tweet?text=${encoded}`;
+  return `https://x.com/intent/tweet?text=${encodeURIComponent(removeBlankLines(text))}`;
 }
 
 /**
  * Generate Threads share link
- * Threads supports sharing via its URL scheme
+ * A closing hashtag is sent as the post's topic, which is how Threads wants it.
  */
 export function buildThreadsShareLink(text) {
-  const encoded = encodeURIComponent(text);
-  // Threads URL scheme to open composer
-  return `https://www.threads.net/intent/post?text=${encoded}`;
+  const [, body, topic] = text.match(/^([\s\S]*?)\s*\n#(\w{1,50})\s*$/) || [null, text, null];
+  const tag = topic ? `&tag=${encodeURIComponent(topic)}` : '';
+  return `https://www.threads.com/intent/post?text=${encodeURIComponent(body)}${tag}`;
 }
 
 /**
