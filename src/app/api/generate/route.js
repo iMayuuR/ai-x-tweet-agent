@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { generateTweets } from "@/lib/gemini";
+import { generateTweets } from "@/lib/agents";
 import { cacheTweets } from "@/lib/cache";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60; // Extend Vercel timeout for Gemini 2.5 Flash thinking model
+export const maxDuration = 60; // The agents share a budget just under this
 
 /**
  * POST /api/generate

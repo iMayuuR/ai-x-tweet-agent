@@ -77,11 +77,13 @@ export default function TweetCard({
 }) {
     const [copied, setCopied] = useState(false);
     const [postingToPlatform, setPostingToPlatform] = useState(null);
+    const [failedImage, setFailedImage] = useState(null);
     const [showPlatformMenu, setShowPlatformMenu] = useState(false);
     const platformMenuRef = useRef(null);
 
     const tweetText = typeof tweet === "string" ? tweet : tweet.text;
     const sourceAge = typeof tweet === "object" ? tweet.sourceAge : "";
+    const imageUrl = typeof tweet === "object" ? tweet.imageUrl : null;
 
     function coreCharCount(text) {
         const value = typeof text === "string" ? text : "";
@@ -115,7 +117,7 @@ export default function TweetCard({
     const rawCharCount = tweetText.length;
     const effectiveCharCount = coreCharCount(tweetText);
     const xCharCount = xLength(tweetText);
-    const isWarning = xCharCount < 270 || xCharCount > 275;
+    const isWarning = xCharCount > 280;
 
     function freshnessHoursLabel(value) {
         if (!value || typeof value !== "string") return "1h";
@@ -257,6 +259,21 @@ export default function TweetCard({
                         );
                     })}
                 </div>
+            )}
+
+            {/* Image from the story's own page */}
+            {imageUrl && imageUrl !== failedImage && (
+                <a href={imageUrl} target="_blank" rel="noopener noreferrer" title="Open image">
+                    {/* eslint-disable-next-line @next/next/no-img-element -- images come from any news site */}
+                    <img
+                        src={imageUrl}
+                        alt=""
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                        onError={() => setFailedImage(imageUrl)}
+                        className="w-full aspect-[1.91/1] object-cover bg-slate-900"
+                    />
+                </a>
             )}
 
             {/* Content Body */}

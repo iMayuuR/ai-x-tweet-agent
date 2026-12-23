@@ -1,9 +1,16 @@
 /**
- * LLM providers behind one call: generateText({ prompt }).
+ * LLM providers behind one call: generateText({ prompt, agent, timeoutMs }).
  *
- * LLM_PROVIDER picks the provider. A comma-separated list is tried in order,
- * e.g. LLM_PROVIDER=fastrouter,gemini falls back to Gemini when the free quota is used up.
+ * LLM_PROVIDER picks the provider, optionally with a model: "fastrouter" or
+ * "fastrouter:openai/gpt-oss-120b:free". A comma-separated list is tried in order.
+ * LLM_CURATOR, LLM_WRITER and LLM_EDITOR take the same format and override it for one agent.
  */
+
+const AGENT_ENVS = {
+    curator: "LLM_CURATOR",
+    writer: "LLM_WRITER",
+    editor: "LLM_EDITOR",
+};
 
 const DEFAULT_PROVIDER = "gemini";
 const TEMPERATURE = 0.9;
@@ -18,7 +25,7 @@ const PROVIDERS = {
         label: "Google Gemini",
         apiKeyEnv: "GEMINI_API_KEY",
         modelEnv: "GEMINI_MODEL",
-        defaultModel: "gemini-2.5-flash",
+        defaultModel: "gemini-3.8-flash",
         baseUrl: "https://generativelanguage.googleapis.com/v1beta",
         request: requestGemini,
     },
@@ -53,18 +60,20 @@ function readEnv(name) {
     return (name && process.env[name]?.trim()) || "";
 }
 
-function getProviderNames() {
-    const names = (readEnv("LLM_PROVIDER") || DEFAULT_PROVIDER)
-        .split(",")
-        .map((name) => name.trim().toLowerCase())
-        .filter(Boolean);
-    return [...new Set(names)];
+/** Ordered "provider[:model]" choices for an agent. Model ids can contain colons. */
+function getChoices(agent) {
+    const setting = readEnv(AGENT_ENVS[agent]) || readEnv("LLM_PROVIDER") || DEFAULT_PROVIDER;
+    const entries = setting.split(",").map((entry) => entry.trim()).filter(Boolean);
+    return [...new Set(entries)].map((entry) => {
+        const [name, ...model] = entry.split(":");
+        return { name: name.trim().toLowerCase(), model: model.join(":").trim() };
+    });
 }
 
-function resolveProvider(name) {
+function resolveProvider({ name, model: chosenModel }) {
     const provider = PROVIDERS[name];
     const apiKey = readEnv(provider.apiKeyEnv);
-    const model = readEnv(provider.modelEnv) || provider.defaultModel || "";
+    const model = chosenModel || readEnv(provider.modelEnv) || provider.defaultModel || "";
     const baseUrl = (readEnv(provider.baseUrlEnv) || provider.baseUrl || "").replace(/\/+$/, "");
 
     const missing = [];
@@ -75,39 +84,42 @@ function resolveProvider(name) {
     return { name, label: provider.label, request: provider.request, apiKey, model, baseUrl, missing };
 }
 
-/** Selected providers that are ready to use, in order. Throws when there are none. */
-function getActiveProviders() {
-    const names = getProviderNames();
-    const unknown = names.filter((name) => !Object.hasOwn(PROVIDERS, name));
-    if (unknown.length || !names.length) {
+/** Providers for an agent that are ready to use, in order. Throws when there are none. */
+function getActiveProviders(agent) {
+    const choices = getChoices(agent);
+    const unknown = choices.map(({ name }) => name).filter((name) => !Object.hasOwn(PROVIDERS, name));
+    if (unknown.length || !choices.length) {
         throw new Error(
-            `Unknown LLM_PROVIDER: ${unknown.join(", ") || "(empty)"}. Use one of: ${Object.keys(PROVIDERS).join(", ")}`
+            `Unknown AI provider: ${unknown.join(", ") || "(empty)"}. Use one of: ${Object.keys(PROVIDERS).join(", ")}`
         );
     }
 
-    const selected = names.map(resolveProvider);
+    const selected = choices.map(resolveProvider);
     const ready = selected.filter((provider) => !provider.missing.length);
     if (!ready.length) {
         const missing = selected.flatMap((provider) => provider.missing);
-        throw new Error(`Missing required environment variable: ${missing.join(", ")}`);
+        throw new Error(`Missing required environment variable: ${[...new Set(missing)].join(", ")}`);
     }
     return ready;
 }
 
-/** Throws a readable error when no selected provider can be used. */
+/** Throws a readable error when an agent has no provider it can use. */
 export function assertLLMConfigured() {
-    getActiveProviders();
+    Object.keys(AGENT_ENVS).forEach(getActiveProviders);
 }
 
-/** Selected providers for the settings screen. Never includes keys. */
+/** The providers of each agent for the settings screen. Never includes keys. */
 export function getLLMStatus() {
-    return getProviderNames().map((name) => {
-        if (!Object.hasOwn(PROVIDERS, name)) {
-            return { name, label: name, model: null, configured: false, missing: ["LLM_PROVIDER"] };
-        }
-        const { label, model, missing } = resolveProvider(name);
-        return { name, label, model: model || null, configured: missing.length === 0, missing };
-    });
+    return Object.keys(AGENT_ENVS).map((agent) => ({
+        agent,
+        providers: getChoices(agent).map((choice) => {
+            if (!Object.hasOwn(PROVIDERS, choice.name)) {
+                return { label: choice.name, model: null, problem: "Unknown provider" };
+            }
+            const { label, model, missing } = resolveProvider(choice);
+            return { label, model: model || null, problem: missing.length ? `Set ${missing.join(", ")}` : null };
+        }),
+    }));
 }
 
 async function postJson(provider, url, { headers, body, signal }) {
@@ -129,6 +141,11 @@ async function postJson(provider, url, { headers, body, signal }) {
 }
 
 async function requestGemini(provider, { prompt, signal }) {
+    // Gemini 3 and later think by default. Low keeps three agents inside the time limit.
+    const isGemini2 = provider.model.startsWith("gemini-2");
+    const tuning = isGemini2
+        ? { temperature: TEMPERATURE, topP: TOP_P, topK: 40 }
+        : { thinkingConfig: { thinkingLevel: "low" } };
     const data = await postJson(provider, `${provider.baseUrl}/models/${provider.model}:generateContent`, {
         headers: { "x-goog-api-key": provider.apiKey },
         signal,
@@ -140,17 +157,13 @@ async function requestGemini(provider, { prompt, signal }) {
                 { category: "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold: "BLOCK_NONE" },
                 { category: "HARM_CATEGORY_DANGEROUS_CONTENT", threshold: "BLOCK_NONE" },
             ],
-            generationConfig: {
-                temperature: TEMPERATURE,
-                maxOutputTokens: MAX_OUTPUT_TOKENS,
-                topP: TOP_P,
-                topK: 40,
-            },
+            generationConfig: { maxOutputTokens: MAX_OUTPUT_TOKENS, ...tuning },
         },
     });
 
     return data?.candidates?.[0]?.content?.parts
-        ?.map((part) => part.text)
+        ?.filter((part) => !part.thought)
+        .map((part) => part.text)
         .filter(Boolean)
         .join("");
 }
@@ -174,11 +187,11 @@ async function requestChatCompletion(provider, { prompt, signal }) {
 }
 
 /**
- * Send the prompt to the selected providers in order and return the first answer.
+ * Send the prompt to the agent's providers in order and return the first answer.
  * Each provider that is left gets an equal share of the time that is left.
  */
-export async function generateText({ prompt, timeoutMs = DEFAULT_TIMEOUT_MS }) {
-    const providers = getActiveProviders();
+export async function generateText({ prompt, agent, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+    const providers = getActiveProviders(agent);
     const deadline = Date.now() + timeoutMs;
     const errors = [];
 

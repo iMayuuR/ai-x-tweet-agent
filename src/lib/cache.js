@@ -44,6 +44,7 @@ function normalizeTweet(tweet) {
         sourceAge: tweet?.sourceAge || "1h ago",
         posted: Boolean(tweet?.posted),
         postedTo: Array.isArray(tweet?.postedTo) ? tweet.postedTo : [],
+        imageUrl: tweet?.imageUrl || null,
     };
 }
 

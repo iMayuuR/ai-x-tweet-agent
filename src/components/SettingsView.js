@@ -11,7 +11,7 @@ LLM_PROVIDER=gemini
 
 # Google Gemini
 GEMINI_API_KEY=your-gemini-api-key
-# GEMINI_MODEL=gemini-2.5-flash
+# GEMINI_MODEL=gemini-3.8-flash
 
 # FastRouter (fastrouter/free picks any free model)
 # FASTROUTER_API_KEY=your-fastrouter-api-key
@@ -20,7 +20,12 @@ GEMINI_API_KEY=your-gemini-api-key
 # Any other OpenAI-compatible API
 # CUSTOM_LLM_BASE_URL=https://example.com/v1
 # CUSTOM_LLM_API_KEY=your-api-key
-# CUSTOM_LLM_MODEL=model-id`;
+# CUSTOM_LLM_MODEL=model-id
+
+# Optional: a different model for each agent, as provider:model
+# LLM_CURATOR=fastrouter:openai/gpt-oss-20b:free
+# LLM_WRITER=gemini
+# LLM_EDITOR=fastrouter:openai/gpt-oss-120b:free,gemini`;
 
 export default function SettingsView() {
     const [config, setConfig] = useState(null);
@@ -154,25 +159,27 @@ export default function SettingsView() {
                 </div>
             </div>
 
-            {/* AI Model */}
+            {/* AI Agents */}
             {config?.llm?.length > 0 && (
                 <div className="bg-slate-800/30 border border-slate-700/50 rounded-xl p-5">
-                    <h3 className="text-lg font-semibold text-white mb-3">AI Model</h3>
-                    <ol className="space-y-2 text-sm">
-                        {config.llm.map((provider) => (
-                            <li key={provider.name} className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="text-slate-300 break-all">
-                                    {provider.label}
-                                    {provider.model && <span className="text-slate-500"> · {provider.model}</span>}
-                                </span>
-                                <span className={`text-xs font-bold px-2 py-1 rounded-full ${provider.configured ? "bg-green-500/20 text-green-400" : "bg-yellow-500/20 text-yellow-400"}`}>
-                                    {provider.configured ? "Configured" : `Check ${provider.missing.join(", ")}`}
-                                </span>
-                            </li>
+                    <h3 className="text-lg font-semibold text-white mb-3">AI Agents</h3>
+                    <dl className="space-y-3 text-sm">
+                        {config.llm.map(({ agent, providers }) => (
+                            <div key={agent}>
+                                <dt className="font-semibold text-slate-300 capitalize">{agent}</dt>
+                                {providers.map(({ label, model, problem }) => (
+                                    <dd key={`${label}-${model}`} className="text-slate-400 break-all">
+                                        {label}{model && ` · ${model}`}
+                                        <span className={`ml-2 text-xs font-bold ${problem ? "text-yellow-400" : "text-green-400"}`}>
+                                            {problem || "Ready"}
+                                        </span>
+                                    </dd>
+                                ))}
+                            </div>
                         ))}
-                    </ol>
+                    </dl>
                     <p className="text-xs text-slate-500 mt-3">
-                        Set LLM_PROVIDER to switch. With more than one, they are tried in this order.
+                        The curator picks the stories, the writer drafts the posts and the editor checks them.
                     </p>
                 </div>
             )}
