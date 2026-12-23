@@ -3,7 +3,7 @@ import { generateTweets } from "@/lib/gemini";
 import { cacheTweets } from "@/lib/cache";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60; // Extend Vercel timeout for Gemini 2.5 Flash thinking model
+export const maxDuration = 60; // generateTweets() budgets its own time to stay under this
 
 /**
  * POST /api/generate
@@ -40,7 +40,7 @@ export async function POST(request) {
                 success: false,
                 error: error.message || "Failed to generate tweets",
             },
-            { status: 500 }
+            { status: error.status || 500 }
         );
     }
 }

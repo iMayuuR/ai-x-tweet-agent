@@ -1,12 +1,16 @@
 import { getLastDaysTweets, getRecentRunTweets } from "./cache.js";
 import { getTrendingNews } from "./news.js";
-import { X_MAX_TWEET_LENGTH, hardenTweetText, shortenAtWord, validateTweetText } from "./tweetText.js";
+import { X_MAX_TWEET_LENGTH, hardenTweetText, validateTweetText } from "./tweetText.js";
 
-const MODEL_NAME = process.env.GEMINI_MODEL || "gemini-2.5-flash"; // Deployed
+const MODEL_NAME = process.env.GEMINI_MODEL || "gemini-3.8-flash";
 
 const TARGET_TWEETS = 10;
 const MAX_MODEL_ATTEMPTS = 4;
-const MAX_SIGNAL_TITLE_LENGTH = 170;
+// The API routes are killed at 60s (maxDuration), so everything here has to finish before that.
+const TOTAL_BUDGET_MS = 50000;
+// Don't start another Gemini call with less time than a normal response needs.
+const MIN_ATTEMPT_MS = 12000;
+const RETRY_DELAY_MS = 1000;
 const HISTORY_TWEET_LIMIT = 30;
 const DUPLICATE_JACCARD_THRESHOLD = 0.56;
 
@@ -644,412 +648,87 @@ function collectIssues(tweets = [], blockedTweets = []) {
     return issues;
 }
 
-function detectHandle(name = "") {
-    const value = name.toLowerCase();
-    if (value.includes("openai") || value.includes("chatgpt")) return "@OpenAI";
-    if (value.includes("claude") || value.includes("anthropic")) return "@AnthropicAI";
-    if (value.includes("gemini") || value.includes("google")) return "@GoogleAI";
-    if (value.includes("cursor")) return "@cursor_ai";
-    if (value.includes("perplexity")) return "@perplexity_ai";
-    if (value.includes("runway")) return "@runwayml";
-    if (value.includes("midjourney")) return "@midjourney";
-    if (value.includes("suno")) return "@suno_ai_";
-    if (value.includes("elevenlabs")) return "@elevenlabsio";
-    if (value.includes("hugging face")) return "@huggingface";
-    if (value.includes("vercel") || value.includes("v0")) return "@vercel";
-    if (value.includes("copilot") || value.includes("github")) return "@GitHubCopilot";
-    // Deep tool handles
-    if (value.includes("devin") || value.includes("cognition")) return "@cognition_labs";
-    if (value.includes("lovable")) return "@lovable_dev";
-    if (value.includes("bolt") || value.includes("stackblitz")) return "@stackblitz";
-    if (value.includes("windsurf") || value.includes("codeium")) return "@windsurf_ai";
-    if (value.includes("deepseek")) return "@deepseek_ai";
-    if (value.includes("groq")) return "@GroqInc";
-    if (value.includes("together")) return "@togethercompute";
-    if (value.includes("replicate")) return "@replicate";
-    if (value.includes("fal")) return "@fal_ai";
-    if (value.includes("langchain")) return "@LangChainAI";
-    if (value.includes("crewai") || value.includes("crew")) return "@crewAIInc";
-    if (value.includes("heygen")) return "@HeyGen_Official";
-    if (value.includes("descript")) return "@DescriptApp";
-    if (value.includes("pika")) return "@pika_labs";
-    if (value.includes("sora")) return "@OpenAI";
-    if (value.includes("luma")) return "@LumaLabsAI";
-    if (value.includes("ideogram")) return "@ideogram_ai";
-    if (value.includes("gamma")) return "@GammaAI";
-    if (value.includes("mistral")) return "@MistralAI";
-    if (value.includes("canva")) return "@canva";
-    if (value.includes("notion")) return "@NotionHQ";
-    if (value.includes("replit")) return "@Replit";
-    if (value.includes("synthesia")) return "@synthesiaIO";
-    if (value.includes("jasper")) return "@heyjasperai";
-    if (value.includes("leonardo")) return "@LeonardoAi_";
-    if (value.includes("composio")) return "@ComposioHQ";
-    if (value.includes("tavily")) return "@tavily_ai";
-    if (value.includes("exa")) return "@exa_labs";
-    if (value.includes("firecrawl")) return "@firecrawl_dev";
-    if (value.includes("raycast")) return "@raycastapp";
-    if (value.includes("warp")) return "@warpdotdev";
-    if (value.includes("arc")) return "@arcinternet";
-    if (value.includes("obsidian")) return "@obsdmd";
-    if (value.includes("jules")) return "@Google";
-    if (value.includes("chrome") || value.includes("mcp")) return "@GoogleChrome";
-    if (value.includes("poolside")) return "@poolsideai";
-    if (value.includes("augment")) return "@AugmentCode";
-    if (value.includes("meta") || value.includes("llama")) return "@AIatMeta";
-    if (value.includes("cohere") || value.includes("command")) return "@cohere";
-    if (value.includes("stability")) return "@StabilityAI";
-    if (value.includes("mem0")) return null; // No handle, use hashtag
-    if (value.includes("dify")) return null; // Use hashtag
-    if (value.includes("coze")) return null; // Use hashtag
-    if (value.includes("cline")) return null; // Open source, use hashtag
-    if (value.includes("aider")) return null; // Open source, use hashtag
-    if (value.includes("kling")) return null; // Chinese tool, use hashtag
-    if (value.includes("harpa")) return null; // Use hashtag
-    if (value.includes("merlin")) return null; // Use hashtag
-    if (value.includes("monica")) return null; // Use hashtag
-    if (value.includes("superwhisper")) return null; // Use hashtag
-    if (value.includes("granola")) return null; // Use hashtag
-    return null;
-}
-
-function buildSignalToolOptions(signals = []) {
-    return signals.slice(0, 20).map((signal, index) => {
-        const title = cleanSignalTitle(signal?.title || "");
-        const name = title.split(/[|:,\-]/)[0]?.trim() || `AI Tool ${index + 1}`;
-        const handle = detectHandle(name);
-
-        // If no handle detected, create hashtag from tool name
-        let hashtag = null;
-        if (!handle) {
-            // Create hashtag from tool name: remove special chars, capitalize words
-            const cleanName = name
-                .toLowerCase()
-                .replace(/[^a-z0-9\s]/g, ' ')
-                .split(/\s+/)
-                .filter(word => word.length > 2)
-                .map(word => word.charAt(0).toUpperCase() + word.slice(1))
-                .join('');
-            if (cleanName.length >= 3) {
-                hashtag = `#${cleanName.replace(/\s+/g, '')}`;
-            }
-        }
-
-        return {
-            name,
-            handle,
-            hashtag, // Store fallback hashtag
-            link: signal?.url || "https://producthunt.com",
-            audience: "builders and creators",
-            useCase: "test a practical workflow and share results quickly",
-            capability: "unlock a fast, usable workflow without heavy setup",
-            sourceAge: normalizeSourceAge(signal?.timeAgo, (index % 12) + 1),
-        };
-    });
-}
-
 function pick(arr, index) {
     if (!arr.length) return "";
     return arr[index % arr.length];
 }
 
-function buildEmergencyTweet(tool, seed = 0) {
-    const hashtagA = pick(DEFAULT_HASHTAGS, seed) || DEFAULT_HASHTAGS[0];
-    const hashtagB = pick(DEFAULT_HASHTAGS, seed + 1) || DEFAULT_HASHTAGS[1] || DEFAULT_HASHTAGS[0];
-    const uniqueTags = [hashtagA, hashtagB].filter((tag, idx, arr) => arr.indexOf(tag) === idx).join(" ");
-
-    const base = `${tool.name}${tool.handle ? ` ${tool.handle}` : " @OpenAI"} helps ${tool.audience} with a practical edge: ${tool.capability}. Best use-case: ${tool.useCase}. ${tool.link} ${uniqueTags}`;
-    return {
-        text: hardenTweetText(base),
-        sourceAge: normalizeSourceAge(tool?.sourceAge, ((seed % 12) + 1)),
-        imageUrl: null,
-    };
+function addUsableTweets(accepted, candidateTweets, blockedTweets) {
+    for (const tweet of candidateTweets) {
+        if (accepted.length >= TARGET_TWEETS) return;
+        if (validateTweetText(tweet.text).length) continue;
+        if (accepted.some((item) => isNearDuplicate(item.text, tweet.text))) continue;
+        if (blockedTweets.some((item) => isNearDuplicate(item, tweet.text))) continue;
+        accepted.push({ ...tweet, sourceAge: normalizeSourceAge(tweet.sourceAge, accepted.length + 1) });
+    }
 }
 
-function buildFallbackTweet(tool, index, entropy = 0) {
-    const openers = [
-        "\uD83D\uDD25",
-        "\uD83D\uDE80",
-        "\uD83E\uDD16",
-        "\uD83D\uDCA1",
-        "\uD83C\uDFAF",
-        "\u26A1",
-        "\u2728",
-        "\uD83D\uDD0D",
-        "\uD83D\uDE4C",
-        "\uD83D\uDEE0\uFE0F",
-    ];
-
-    const proofLines = [
-        "I tested it in a real workflow and it felt production-ready.",
-        "Hands-on run today: output quality was surprisingly strong.",
-        "Used it on a live task and the speed gain was obvious.",
-        "Tried a real use-case and it removed manual busywork fast.",
-    ];
-
-    const hashtags = [pick(DEFAULT_HASHTAGS, index + entropy), pick(DEFAULT_HASHTAGS, index + entropy + 1)]
-        .filter(Boolean)
-        .filter((value, idx, self) => self.indexOf(value) === idx)
-        .slice(0, 2)
-        .join(" ");
-
-    const intro = `${pick(openers, index + entropy)} ${tool.name} can ${tool.capability}. Built for ${tool.audience}.`;
-    const proof = pick(proofLines, index + entropy);
-    const hype = pick(ENGAGEMENT_LINES, index + entropy);
-    const tail = [tool.link, tool.handle, hashtags].filter(Boolean).join(" ");
-
-    return {
-        text: hardenTweetText(`${intro} ${proof} ${hype} ${tail}`),
-        sourceAge: normalizeSourceAge(tool?.sourceAge, (index % 12) + 1),
-        imageUrl: null, // Will be generated later
-    };
+/**
+ * A Gemini failure with a message that is safe to show in the UI.
+ * `status` is the HTTP status our API should answer with.
+ */
+export class GeminiError extends Error {
+    constructor(message, { status = 502, retryable = true, cause } = {}) {
+        super(message, { cause });
+        this.name = "GeminiError";
+        this.status = status;
+        this.retryable = retryable;
+    }
 }
 
-function buildLocalBackupTweets({ blockedTweets = [], existing = [], signals = [], nowIso = "" }) {
-    const signalTools = buildSignalToolOptions(signals);
-    const toolPool = [...signalTools, ...TOOL_LIBRARY];
-    const output = [];
-    const usedTexts = dedupeTexts([...blockedTweets, ...existing.map((item) => item.text)]);
-    const entropy = Number((nowIso || "").replace(/\D/g, "").slice(-6)) || Date.now();
+function geminiHttpError(status, errorText) {
+    const cause = new Error(`Gemini API error (${status}): ${errorText}`);
 
-    for (let i = 0; i < toolPool.length * 3 && output.length < TARGET_TWEETS; i += 1) {
-        const tool = toolPool[i % toolPool.length];
-        const tweetObj = buildFallbackTweet(tool, i, entropy);
-        const issues = validateTweetText(tweetObj.text);
-        const duplicateWithOutput = output.some((item) => isNearDuplicate(item.text, tweetObj.text));
-        const duplicateWithHistory = usedTexts.some((item) => isNearDuplicate(item, tweetObj.text));
-
-        if (!issues.length && !duplicateWithOutput && !duplicateWithHistory) {
-            output.push({
-                text: tweetObj.text,
-                sourceAge: normalizeSourceAge(tool?.sourceAge, (i % 12) + 1),
-                imageUrl: tweetObj.imageUrl,
-            });
-        }
+    if (status === 401 || status === 403 || /API_KEY_INVALID|API key not valid/i.test(errorText)) {
+        return new GeminiError("Gemini rejected the API key. Check GEMINI_API_KEY.", { retryable: false, cause });
     }
-
-    for (let i = 0; output.length < TARGET_TWEETS && i < 60; i += 1) {
-        const tool = toolPool[(i + entropy) % toolPool.length] || TOOL_LIBRARY[i % TOOL_LIBRARY.length];
-        const tweetObj = buildFallbackTweet(tool, i + 99, entropy);
-        const duplicateWithOutput = output.some((item) => isNearDuplicate(item.text, tweetObj.text));
-        const duplicateWithHistory = usedTexts.some((item) => isNearDuplicate(item, tweetObj.text));
-        if (!duplicateWithOutput && !duplicateWithHistory && !validateTweetText(tweetObj.text).length) {
-            output.push({
-                text: tweetObj.text,
-                sourceAge: normalizeSourceAge(tool?.sourceAge, ((i + 4) % 12) + 1),
-                imageUrl: tweetObj.imageUrl,
-            });
-        }
+    if (status === 404) {
+        return new GeminiError(
+            `The Gemini model "${MODEL_NAME}" isn't available for this API key. Set GEMINI_MODEL to a model your key can use.`,
+            { retryable: false, cause }
+        );
     }
-
-    return output.slice(0, TARGET_TWEETS);
-}
-
-function ensureExactTenTweets({ candidateTweets = [], blockedTweets = [], signals = [], nowIso = "" }) {
-    const accepted = [];
-    const historical = dedupeTexts(blockedTweets);
-
-    const tryAdd = (tweet) => {
-        if (!tweet) return;
-        const baseText = typeof tweet === "string" ? tweet : tweet.text;
-        const text = hardenTweetText(baseText);
-        const issues = validateTweetText(text);
-        const duplicateWithAccepted = accepted.some((item) => isNearDuplicate(item.text, text));
-        const duplicateWithHistory = historical.some((item) => isNearDuplicate(item, text));
-        if (!issues.length && !duplicateWithAccepted && !duplicateWithHistory) {
-            accepted.push({
-                text,
-                sourceAge: normalizeSourceAge(
-                    typeof tweet === "object" ? tweet.sourceAge : "",
-                    (accepted.length % 12) + 1
-                ),
-                imageUrl: typeof tweet === "object" ? tweet.imageUrl : null,
-            });
-        }
-    };
-
-    candidateTweets.forEach(tryAdd);
-
-    if (accepted.length < TARGET_TWEETS && signals.length > 0) {
-        const signalBasedTweets = buildSignalBasedTweets(signals, historical, accepted.length);
-        signalBasedTweets.forEach(tryAdd);
-    }
-
-    if (accepted.length < TARGET_TWEETS && signals.length > 0) {
-        const backupTweets = buildSmartBackupTweets(signals, historical, accepted.length);
-        backupTweets.forEach(tryAdd);
-    }
-
-    if (accepted.length < TARGET_TWEETS) {
-        const localBackupTweets = buildLocalBackupTweets({
-            blockedTweets: historical,
-            existing: accepted,
-            signals,
-            nowIso,
+    if (status === 429) {
+        return new GeminiError("The Gemini quota or rate limit has been reached. Wait a while and try again.", {
+            status: 503,
+            retryable: false,
+            cause,
         });
-        localBackupTweets.forEach(tryAdd);
     }
-
-    return accepted.slice(0, TARGET_TWEETS);
+    if (status >= 500) {
+        return new GeminiError("Gemini is down or overloaded right now. Try again in a few minutes.", {
+            status: 503,
+            cause,
+        });
+    }
+    return new GeminiError(`Gemini rejected the request (error ${status}).`, { retryable: false, cause });
 }
 
-function buildSmartBackupTweets(signals, blockedTweets, startSeed = 0) {
-    const tweets = [];
-    const now = Date.now() / 1000;
-    const last24h = now - 86400;
-
-    const usedTools = new Set();
-    blockedTweets.forEach(t => {
-        const match = t.match(/^([A-Z][A-Za-z]+):/);
-        if (match) usedTools.add(match[1].toLowerCase());
-    });
-
-    const knownTools = ["chatgpt", "claude", "gemini", "cursor", "perplexity", "midjourney", "suno", "elevenlabs", "runway", "huggingface", "vercel", "replit", "copilot", "mistral", "anthropic", "openai", "google", "jules", "devin", "lovable", "bolt", "windsurf", "cline", "aider", "deepseek", "groq", "langchain", "crewai", "heygen", "descript", "pika", "kling", "luma", "sora", "ideogram", "gamma", "mem0", "composio", "tavily", "exa", "firecrawl", "harpa", "merlin", "monica", "raycast", "warp", "obsidian", "synthesia", "jasper", "notion", "leonardo", "canva", "mcp", "chrome", "poolside", "augment", "openhands", "stability", "cohere", "replicate", "fal"];
-
-    const knownHandles = {
-        "chatgpt": "@OpenAI",
-        "openai": "@OpenAI",
-        "claude": "@AnthropicAI",
-        "anthropic": "@AnthropicAI",
-        "gemini": "@GoogleAI",
-        "google": "@GoogleAI",
-        "cursor": "@cursor_ai",
-        "perplexity": "@perplexity_ai",
-        "midjourney": "@midjourney",
-        "runway": "@runwayml",
-        "suno": "@suno_ai_",
-        "elevenlabs": "@elevenlabsio",
-        "huggingface": "@huggingface",
-        "vercel": "@vercel",
-        "replit": "@Replit",
-        "copilot": "@GitHubCopilot",
-        "mistral": "@MistralAI",
-        "meta": "@AIatMeta",
-        "stability": "@StabilityAI",
-        // Deep tools
-        "jules": "@Google",
-        "devin": "@cognition_labs",
-        "lovable": "@lovable_dev",
-        "bolt": "@stackblitz",
-        "windsurf": "@windsurf_ai",
-        "deepseek": "@deepseek_ai",
-        "groq": "@GroqInc",
-        "langchain": "@LangChainAI",
-        "crewai": "@crewAIInc",
-        "heygen": "@HeyGen_Official",
-        "descript": "@DescriptApp",
-        "pika": "@pika_labs",
-        "luma": "@LumaLabsAI",
-        "ideogram": "@ideogram_ai",
-        "gamma": "@GammaAI",
-        "composio": "@ComposioHQ",
-        "tavily": "@tavily_ai",
-        "exa": "@exa_labs",
-        "firecrawl": "@firecrawl_dev",
-        "raycast": "@raycastapp",
-        "warp": "@warpdotdev",
-        "obsidian": "@obsdmd",
-        "synthesia": "@synthesiaIO",
-        "jasper": "@heyjasperai",
-        "notion": "@NotionHQ",
-        "leonardo": "@LeonardoAi_",
-        "canva": "@canva",
-        "replicate": "@replicate",
-        "fal": "@fal_ai",
-        "poolside": "@poolsideai",
-        "augment": "@AugmentCode",
-        "cohere": "@cohere",
-        "sora": "@OpenAI",
-        "chrome": "@GoogleChrome",
-        "mcp": "@GoogleChrome",
-    };
-
-    signals.forEach((signal, idx) => {
-        const title = cleanSignalTitle(signal.title);
-        const name = title.split(/[|:,\-]/)[0]?.trim().toLowerCase() || "";
-
-        const isKnownTool = knownTools.some(k => name.includes(k));
-
-        if (isKnownTool) {
-            const hasNewIndicator = /new|update|v\d|version|release|feature|launch/i.test(title);
-            if (!hasNewIndicator) return;
-        }
-
-        const toolKey = title.split(/[|:,\-]/)[0]?.trim().toLowerCase() || "newtool";
-        if (usedTools.has(toolKey)) return;
-        usedTools.add(toolKey);
-
-        let mention = "";
-        for (const [key, handle] of Object.entries(knownHandles)) {
-            if (name.includes(key)) {
-                mention = handle;
-                break;
-            }
-        }
-
-        const hashtags = getContentRelevantHashtags(title, startSeed + idx);
-        const url = signal.url || "https://github.com";
-        const hook = pick(EXPERT_HOOK_WORDS, startSeed + idx) || "FRESH";
-
-        const toolName = title.split(/[|:,\-]/)[0]?.trim() || "New Tool";
-        const body = shortenAtWord(title, MAX_SIGNAL_TITLE_LENGTH);
-
-        let text = `${hook}: 🚀 ${body} ${url} ${hashtags.slice(0, 2).join(" ")}`;
-        if (mention) {
-            text = `${text} ${mention}`;
-        }
-
-        tweets.push({
-            text: hardenTweetText(text),
-            sourceAge: signal.timeAgo || "fresh",
-            imageUrl: null,
+function toGeminiError(error) {
+    if (error instanceof GeminiError) return error;
+    if (error?.name === "AbortError") {
+        return new GeminiError("Gemini took too long to respond. Try again in a few minutes.", {
+            status: 504,
+            cause: error,
         });
-    });
-
-    return tweets;
+    }
+    return new GeminiError("Couldn't reach Gemini. Try again in a few minutes.", { status: 503, cause: error });
 }
 
-function buildSignalBasedTweets(signals, blockedTweets, startSeed = 0) {
-    const tweets = [];
-    const now = Date.now() / 1000;
-    const last24h = now - 86400;
+function buildGenerationConfig() {
+    const maxOutputTokens = 16384; // Includes thinking tokens
 
-    const freshSignals = signals
-        .filter(s => s.timestamp >= last24h)
-        .slice(0, 15);
-
-    const usedTools = new Set();
-    blockedTweets.forEach(t => {
-        const match = t.match(/^([A-Z][A-Za-z]+):/);
-        if (match) usedTools.add(match[1].toLowerCase());
-    });
-
-    freshSignals.forEach((signal, idx) => {
-        const title = cleanSignalTitle(signal.title);
-        const toolName = title.split(/[|:,\-]/)[0]?.trim() || "NewTool";
-        const toolKey = toolName.toLowerCase();
-        if (usedTools.has(toolKey)) return;
-        usedTools.add(toolKey);
-
-        const hashtags = getContentRelevantHashtags(title, startSeed + idx);
-        const url = signal.url || "https://github.com";
-        const hook = pick(EXPERT_HOOK_WORDS, startSeed + idx) || "FRESH";
-
-        const body = shortenAtWord(title, MAX_SIGNAL_TITLE_LENGTH) || "New AI tool discovered";
-        const text = `${hook}: 🚀 ${body} ${url} ${hashtags.slice(0, 2).join(" ")}`;
-
-        tweets.push({
-            text: hardenTweetText(text),
-            sourceAge: signal.timeAgo || "fresh",
-            imageUrl: null,
-        });
-    });
-
-    return tweets;
+    // Gemini 2.x doesn't accept thinkingLevel; Gemini 3+ deprecates the sampling parameters.
+    if (/^gemini-2\./.test(MODEL_NAME)) {
+        return { maxOutputTokens, temperature: 0.9, topP: 0.95, topK: 40 };
+    }
+    return { maxOutputTokens, thinkingConfig: { thinkingLevel: "low" } };
 }
 
 async function requestTweets({
     endpoint,
+    apiKey,
+    timeoutMs,
     nowIso,
     toolSignalContext,
     historyPrompt,
@@ -1130,12 +809,12 @@ async function requestTweets({
         .join("\n");
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 55000);
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
         const response = await fetch(endpoint, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
             signal: controller.signal,
             body: JSON.stringify({
                 contents: [
@@ -1150,18 +829,13 @@ async function requestTweets({
                     { category: "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold: "BLOCK_NONE" },
                     { category: "HARM_CATEGORY_DANGEROUS_CONTENT", threshold: "BLOCK_NONE" },
                 ],
-                generationConfig: {
-                    temperature: 0.9,
-                    maxOutputTokens: 8192,
-                    topP: 0.95,
-                    topK: 40,
-                },
+                generationConfig: buildGenerationConfig(),
             }),
         });
 
         if (!response.ok) {
             const errorText = await response.text();
-            throw new Error(`Gemini API error (${response.status}): ${errorText}`);
+            throw geminiHttpError(response.status, errorText);
         }
 
         const data = await response.json();
@@ -1171,10 +845,14 @@ async function requestTweets({
             .join("");
 
         if (!content) {
-            throw new Error("No content in Gemini response");
+            throw new GeminiError("Gemini returned an empty response. Try again.");
         }
 
-        return parseTweetsFromContent(content);
+        try {
+            return parseTweetsFromContent(content);
+        } catch (error) {
+            throw new GeminiError("Gemini returned a response that couldn't be read. Try again.", { cause: error });
+        }
     } finally {
         clearTimeout(timeoutId);
     }
@@ -1186,8 +864,9 @@ export async function generateTweets(options = {}) {
         throw new Error("Missing required environment variable: GEMINI_API_KEY");
     }
 
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL_NAME}:generateContent?key=${apiKey}`;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL_NAME}:generateContent`;
     const nowIso = new Date().toISOString();
+    const deadline = Date.now() + TOTAL_BUDGET_MS;
 
     let signals = [];
     let toolSignalContext = `24h AI tool pool fallback: ${TOOL_FALLBACK_CONTEXT}.`;
@@ -1206,7 +885,7 @@ export async function generateTweets(options = {}) {
     }
 
     if (signalsError) {
-        console.warn(`⚠️ Tweet signal warning: ${signalsError} — proceeding with backup tool library.`);
+        console.warn(`⚠️ Tweet signal warning: ${signalsError} — proceeding with the general tool list.`);
         // Continue with fallback; do NOT block generation.
     }
 
@@ -1226,12 +905,20 @@ export async function generateTweets(options = {}) {
     }
 
     let retryFeedback = "";
-    let lastCandidate = [];
+    let lastError = null;
+    const accepted = [];
 
     for (let attempt = 1; attempt <= MAX_MODEL_ATTEMPTS; attempt += 1) {
+        if (attempt > 1) {
+            if (deadline - Date.now() < MIN_ATTEMPT_MS) break;
+            if (lastError) await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS * (attempt - 1)));
+        }
+
         try {
             const rawTweets = await requestTweets({
                 endpoint,
+                apiKey,
+                timeoutMs: deadline - Date.now(),
                 nowIso,
                 toolSignalContext,
                 historyPrompt,
@@ -1239,33 +926,22 @@ export async function generateTweets(options = {}) {
             });
 
             const candidateTweets = normalizeTweets(rawTweets);
-            lastCandidate = candidateTweets;
-            const issues = collectIssues(candidateTweets, blockedTweets);
+            addUsableTweets(accepted, candidateTweets, blockedTweets);
+            if (accepted.length >= TARGET_TWEETS) break;
 
-            if (!issues.length) {
-                let tweets = ensureExactTenTweets({
-                    candidateTweets,
-                    blockedTweets,
-                    signals,
-                    nowIso,
-                });
-                return tweets;
-            }
-
-            retryFeedback = issues.join("\n");
+            retryFeedback = collectIssues(candidateTweets, blockedTweets).join("\n");
             console.warn(`[Gemini validation] attempt ${attempt} failed:\n${retryFeedback}`);
         } catch (error) {
-            retryFeedback = `Attempt ${attempt} failed: ${error.message}`;
-            console.error("Gemini attempt error:", error);
+            lastError = toGeminiError(error);
+            console.error(`Gemini attempt ${attempt} error:`, error);
+            if (!lastError.retryable) break;
         }
     }
 
-    let tweets = ensureExactTenTweets({
-        candidateTweets: lastCandidate,
-        blockedTweets,
-        signals,
-        nowIso,
-    });
+    // Only ever return what Gemini wrote. Fewer than 10 tweets is fine; made-up ones are not.
+    if (!accepted.length) {
+        throw lastError || new GeminiError("Gemini replied, but none of its tweets were usable. Try again.");
+    }
 
-    return tweets;
+    return accepted;
 }

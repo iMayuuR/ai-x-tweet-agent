@@ -76,7 +76,7 @@ test("titles are shortened between words", () => {
     assert.equal(shortenAtWord("an unusually long title", 14), "an unusually…");
 });
 
-test("generateTweets returns the model's tweets untouched and fills up with clean backups", async (t) => {
+test("generateTweets returns only the model's tweets, untouched, and throws when Gemini fails", async (t) => {
     // The cache lives under the working directory, so run this in an empty one.
     const cwd = process.cwd();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tweets-"));
@@ -91,8 +91,10 @@ test("generateTweets returns the model's tweets untouched and fills up with clea
     t.mock.method(console, "log", () => {});
 
     let modelTweets = [];
+    let failWith = null;
     t.mock.method(globalThis, "fetch", async (url) => {
         if (!String(url).includes("generativelanguage")) throw new Error("offline");
+        if (failWith) return new Response("{}", { status: failWith });
         const text = JSON.stringify({ tweets: modelTweets.map((tweet) => ({ text: tweet, sourceAge: "2h ago" })) });
         return Response.json({ candidates: [{ content: { parts: [{ text }] } }] });
     });
@@ -100,15 +102,11 @@ test("generateTweets returns the model's tweets untouched and fills up with clea
 
     modelTweets = GOOD_TWEETS;
     const tweets = (await generateTweets()).map((tweet) => tweet.text);
-    assert.equal(tweets.length, 10);
-    assert.deepEqual(tweets.slice(0, 5), GOOD_TWEETS);
-    for (const tweet of tweets) assert.deepEqual(validateTweetText(tweet), [], tweet);
+    assert.deepEqual(tweets, GOOD_TWEETS);
 
     modelTweets = [];
-    const backups = (await generateTweets()).map((tweet) => tweet.text);
-    assert.equal(backups.length, 10);
-    for (const tweet of backups) {
-        assert.deepEqual(validateTweetText(tweet), [], tweet);
-        assert.match(tweet, /^\S+ .+ can .+\. Built for .+\. https:\/\/\S+ .*#\w+$/u);
-    }
+    await assert.rejects(generateTweets(), { name: "GeminiError", message: /none of its tweets were usable/ });
+
+    failWith = 429;
+    await assert.rejects(generateTweets(), { name: "GeminiError", status: 503, message: /quota or rate limit/ });
 });

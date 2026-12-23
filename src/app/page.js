@@ -25,6 +25,7 @@ export default function Home() {
     const [loading, setLoading] = useState(true);
     const [generating, setGenerating] = useState(false);
     const [error, setError] = useState(null);
+    const [generateError, setGenerateError] = useState(null);
     const [generatedAt, setGeneratedAt] = useState(null);
     const [isEmpty, setIsEmpty] = useState(false);
     const [activeFeedback, setActiveFeedback] = useState(null);
@@ -126,6 +127,7 @@ export default function Home() {
     const fetchCached = useCallback(async (targetDate = null) => {
         setLoading(true);
         setError(null);
+        setGenerateError(null);
         try {
             const url = targetDate ? `/api/daily?date=${targetDate}` : "/api/daily";
             const res = await fetch(url);
@@ -178,6 +180,7 @@ export default function Home() {
 
         setLoading(true);
         setError(null);
+        setGenerateError(null);
         try {
             const res = await fetch(`/api/runs?id=${encodeURIComponent(runId)}`);
             const json = await res.json();
@@ -212,6 +215,7 @@ export default function Home() {
 
         setGenerating(true);
         setError(null);
+        setGenerateError(null);
         try {
             const avoidTweets = tweets
                 .map((t) => (typeof t === "string" ? t : t?.text))
@@ -222,10 +226,11 @@ export default function Home() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ secret: "client", avoidTweets }),
             });
-            const json = await res.json();
+            // A platform timeout or crash answers with HTML, not JSON.
+            const json = await res.json().catch(() => null);
 
-            if (!res.ok || !json.success) {
-                throw new Error(json.error || "Failed to generate tweets");
+            if (!res.ok || !json?.success) {
+                throw new Error(json?.error || "The server didn't finish generating tweets. Try again in a few minutes.");
             }
 
             const tweetItems = json.data.tweets;
@@ -240,7 +245,7 @@ export default function Home() {
             fetchHistoryDates();
             fetchSavedRuns();
         } catch (err) {
-            setError(err.message);
+            setGenerateError(err.message);
         } finally {
             setGenerating(false);
         }
@@ -413,7 +418,7 @@ export default function Home() {
                             </div>
                         )}
 
-                        {!loading && isEmpty && !generating && !error && (
+                        {!loading && isEmpty && !generating && !error && !generateError && (
                             <div className="empty-container fade-in">
                                 <div className="empty-icon">
                                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -451,7 +456,7 @@ export default function Home() {
                             </div>
                         )}
 
-                        {error && !loading && !generating && (
+                        {(error || generateError) && !loading && !generating && (
                             <div className="error-container">
                                 <div className="error-icon">
                                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -460,8 +465,8 @@ export default function Home() {
                                         <line x1="12" y1="16" x2="12.01" y2="16" />
                                     </svg>
                                 </div>
-                                <h2 className="error-title">Something went wrong</h2>
-                                <p className="error-message">{error}</p>
+                                <h2 className="error-title">{generateError ? "Couldn't generate tweets" : "Something went wrong"}</h2>
+                                <p className="error-message">{generateError || error}</p>
                                 <button className="btn btn-retry" onClick={handleGenerate}>
                                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ width: 16, height: 16 }}>
                                         <polyline points="23 4 23 10 17 10" />
