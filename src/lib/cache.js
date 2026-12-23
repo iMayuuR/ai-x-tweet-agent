@@ -31,6 +31,7 @@ function normalizeTweet(tweet) {
         posted: Boolean(tweet?.posted),
         postedTo: Array.isArray(tweet?.postedTo) ? tweet.postedTo : [],
         imageUrl: tweet?.imageUrl || null,
+        style: tweet?.style || null, // Format of each post, so that later batches use other ones
         card: tweet?.card || null, // Facts for the drawn card, used when the link has no image
     };
 }
@@ -120,6 +121,11 @@ export async function getRecentRunTweets(hours = 24, limit = 180) {
     }
 
     return texts;
+}
+
+/** Posts of the saved runs, newest first, with both texts and their formats. */
+export async function getRecentPosts(limit = 60) {
+    return (await readRuns()).flatMap((run) => normalizeTweets(run.tweets)).slice(0, limit);
 }
 
 export async function cacheTweets(tweets) {

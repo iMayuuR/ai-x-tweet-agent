@@ -63,7 +63,7 @@ export default function Snackbar({ message, type = 'success', platform, duration
     }
 
     return (
-        <div className={`snackbar ${type}`} role="alert" aria-live="polite">
+        <div className={`snackbar show ${type}`} role="alert" aria-live="polite">
             <IconComponent className="w-5 h-5" />
             <span className="snackbar-message">{message}</span>
         </div>

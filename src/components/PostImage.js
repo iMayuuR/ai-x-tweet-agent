@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { buildCardUrl } from "@/lib/card";
 
 const FILE_NAME = "post-card.png";
@@ -17,15 +17,34 @@ function canShareImages() {
     return Boolean(navigator.canShare?.({ files: [file] }));
 }
 
-/** The picture people will see with the post: the link's own preview, or a card to attach. */
-export default function PostImage({ tweet, postText }) {
+/**
+ * The picture people will see with the post: the link's own preview, or a card to attach.
+ * `onCard` gets the drawn card as soon as it is ready, or null when the link has its own preview.
+ */
+export default function PostImage({ tweet, postText, onCard }) {
     const [failedUrl, setFailedUrl] = useState(null);
+    const [loadedCardUrl, setLoadedCardUrl] = useState(null);
     const [status, setStatus] = useState("");
 
     const previewUrl = typeof tweet === "object" ? tweet.imageUrl : null;
     const isPreview = Boolean(previewUrl) && previewUrl !== failedUrl;
     const cardUrl = buildCardUrl(tweet);
     const imageUrl = isPreview ? previewUrl : cardUrl;
+
+    // Have the card ready before Post is pressed: browsers only allow copying right after a click.
+    useEffect(() => {
+        onCard(null);
+        // Once the card is on screen it is in the browser's cache, so this doesn't draw it again.
+        if (isPreview || loadedCardUrl !== cardUrl) return undefined;
+
+        let isCurrent = true;
+        fetchCard(cardUrl)
+            .then((card) => isCurrent && onCard(card))
+            .catch((error) => console.error("Card image failed:", error));
+        return () => {
+            isCurrent = false;
+        };
+    }, [isPreview, cardUrl, loadedCardUrl, onCard]);
 
     const run = async (action, done) => {
         try {
@@ -60,6 +79,7 @@ export default function PostImage({ tweet, postText }) {
                     alt={isPreview ? "Link preview" : "Card for this post"}
                     loading="lazy"
                     referrerPolicy="no-referrer"
+                    onLoad={() => !isPreview && setLoadedCardUrl(cardUrl)}
                     onError={() => isPreview && setFailedUrl(previewUrl)}
                     className="w-full aspect-[1.91/1] object-cover bg-slate-900"
                 />
@@ -67,7 +87,7 @@ export default function PostImage({ tweet, postText }) {
             {!isPreview && (
                 <div className="px-5 pt-3">
                     <p role="status" className="text-xs text-slate-400 mb-2">
-                        {status || "No preview image found for this link. Attach this card to your post."}
+                        {status || "This link has no preview image. Post copies this card, so just paste it into your post."}
                     </p>
                     <div className="flex flex-wrap gap-2">
                         {canShareImages() && (

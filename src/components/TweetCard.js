@@ -91,6 +91,7 @@ export default function TweetCard({
     const [copied, setCopied] = useState(false);
     const [postingToPlatform, setPostingToPlatform] = useState(null);
     const [version, setVersion] = useState("x");
+    const [cardImage, setCardImage] = useState(null); // Set when the link has no preview of its own
 
     const xText = removeBlankLines(typeof tweet === "string" ? tweet : tweet.text);
     // Older batches, and drafts that failed the checks, have no Threads post of their own.
@@ -152,7 +153,7 @@ export default function TweetCard({
 
         try {
             if (onPostToPlatform) {
-                await onPostToPlatform(platform, postText, { index, date });
+                await onPostToPlatform(platform, postText, { index, date, cardImage });
             }
         } finally {
             setTimeout(() => setPostingToPlatform(null), 2000);
@@ -197,7 +198,7 @@ export default function TweetCard({
                 </div>
             )}
 
-            <PostImage tweet={tweet} postText={postText} />
+            <PostImage tweet={tweet} postText={postText} onCard={setCardImage} />
 
             {/* Content Body */}
             <div className="p-5 flex-1 flex flex-col">
