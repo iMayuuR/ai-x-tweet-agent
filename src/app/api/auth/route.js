@@ -1,11 +1,18 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import {
+    SESSION_COOKIE,
+    SESSION_MAX_AGE,
+    createSessionToken,
+    isAuthDisabled,
+    safeEqual,
+} from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
 /**
  * POST /api/auth
- * Validates password and sets auth cookie.
+ * Validates password and sets a signed session cookie.
  */
 export async function POST(request) {
     try {
@@ -13,21 +20,20 @@ export async function POST(request) {
         const { password } = body;
         const correctPassword = process.env.AUTH_PASSWORD;
 
-        if (!correctPassword) {
-            // No password set — allow access
-            const cookieStore = await cookies();
-            cookieStore.set("auth_token", "authenticated", {
-                httpOnly: true,
-                secure: process.env.NODE_ENV === "production",
-                sameSite: "lax",
-                maxAge: 60 * 60 * 24 * 30, // 30 days
-                path: "/",
-            });
-
+        if (isAuthDisabled()) {
+            // Local development with no password set: middleware allows access
             return NextResponse.json({ success: true });
         }
 
-        if (password !== correctPassword) {
+        if (!correctPassword) {
+            console.error("[AUTH] AUTH_PASSWORD is not set, so nobody can sign in");
+            return NextResponse.json(
+                { success: false, error: "AUTH_PASSWORD is not set on the server" },
+                { status: 503 }
+            );
+        }
+
+        if (!(await safeEqual(password, correctPassword))) {
             return NextResponse.json(
                 { success: false, error: "Invalid password" },
                 { status: 401 }
@@ -35,11 +41,11 @@ export async function POST(request) {
         }
 
         const cookieStore = await cookies();
-        cookieStore.set("auth_token", "authenticated", {
+        cookieStore.set(SESSION_COOKIE, await createSessionToken(), {
             httpOnly: true,
             secure: process.env.NODE_ENV === "production",
             sameSite: "lax",
-            maxAge: 60 * 60 * 24 * 30,
+            maxAge: SESSION_MAX_AGE,
             path: "/",
         });
 
@@ -58,6 +64,6 @@ export async function POST(request) {
  */
 export async function DELETE() {
     const cookieStore = await cookies();
-    cookieStore.delete("auth_token");
+    cookieStore.delete(SESSION_COOKIE);
     return NextResponse.json({ success: true });
 }
