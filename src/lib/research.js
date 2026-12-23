@@ -48,6 +48,8 @@ export function isPublicUrl(value) {
 }
 
 function readImage(meta, pageUrl) {
+    // Every Google News link has the same Google logo, not the story's picture.
+    if (new URL(pageUrl).hostname === "news.google.com") return null;
     const image = meta["og:image:secure_url"] || meta["og:image"] || meta["twitter:image"];
     if (!image) return null;
     try {

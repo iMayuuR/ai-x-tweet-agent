@@ -46,6 +46,8 @@ FastRouter's free models need a paid credit balance above $1 and allow 10 reques
 3. **Writer** drafts two posts per story from those facts: a compact one with hashtags for X (280 characters) and a longer, story-style one for Threads (500 characters).
 4. **Editor** compares each draft with the facts and fixes or rejects it.
 
+When a link has no preview image, the app draws a card from the story's title and facts. X and Threads links cannot carry an image, so attach the card with **Share with image** (phones), **Copy image** or **Save**.
+
 The app adds the link, image and account tag from the story itself, so a model cannot invent them. Posts that are too long or contain numbers missing from the source are dropped, so a batch can have fewer than 10. So are posts that claim you tested or used something.
 
 Each agent can use its own model with `LLM_CURATOR`, `LLM_WRITER` and `LLM_EDITOR`, written as `provider` or `provider:model`:

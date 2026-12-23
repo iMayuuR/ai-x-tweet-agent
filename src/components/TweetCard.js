@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import PostImage from "@/components/PostImage";
 import {
     getThreadsLength,
     getXWeightedLength,
@@ -89,7 +90,6 @@ export default function TweetCard({
 }) {
     const [copied, setCopied] = useState(false);
     const [postingToPlatform, setPostingToPlatform] = useState(null);
-    const [failedImage, setFailedImage] = useState(null);
     const [version, setVersion] = useState("x");
 
     const xText = removeBlankLines(typeof tweet === "string" ? tweet : tweet.text);
@@ -97,7 +97,6 @@ export default function TweetCard({
     const threadsText = (typeof tweet === "object" && tweet.threadsText) || null;
     const postText = version === "threads" ? threadsText || xText : xText;
     const sourceAge = typeof tweet === "object" ? tweet.sourceAge : "";
-    const imageUrl = typeof tweet === "object" ? tweet.imageUrl : null;
 
     const { limit, measure } = VERSIONS[version];
     const charCount = measure(postText);
@@ -201,20 +200,7 @@ export default function TweetCard({
                 </div>
             )}
 
-            {/* Image from the story's own page */}
-            {imageUrl && imageUrl !== failedImage && (
-                <a href={imageUrl} target="_blank" rel="noopener noreferrer" title="Open image">
-                    {/* eslint-disable-next-line @next/next/no-img-element -- images come from any news site */}
-                    <img
-                        src={imageUrl}
-                        alt=""
-                        loading="lazy"
-                        referrerPolicy="no-referrer"
-                        onError={() => setFailedImage(imageUrl)}
-                        className="w-full aspect-[1.91/1] object-cover bg-slate-900"
-                    />
-                </a>
-            )}
+            <PostImage tweet={tweet} postText={postText} />
 
             {/* Content Body */}
             <div className="p-5 flex-1 flex flex-col">
