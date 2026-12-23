@@ -1,200 +1,164 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import DailyChart from "@/components/DailyChart";
+import { formatCount, formatDuration, shortModelName } from "@/lib/format";
+
+const RANGES = [7, 14, 30];
+const POST_SERIES = [
+    { key: "generated", label: "written", color: "var(--chart-1)" },
+    { key: "posted", label: "posted", color: "var(--chart-2)" },
+];
+const TOKEN_SERIES = [{ key: "tokens", label: "tokens", color: "var(--chart-1)" }];
+
+function Tile({ label, value, note }) {
+    return (
+        <div className="bg-slate-900 border border-slate-700 rounded-xl p-4">
+            <div className="text-sm text-slate-400">{label}</div>
+            <div className="text-3xl font-bold text-white mt-1">{value}</div>
+            <div className="text-xs text-slate-500 mt-1">{note}</div>
+        </div>
+    );
+}
 
 export default function StatsView() {
     const [stats, setStats] = useState(null);
-    const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
-    const [days, setDays] = useState(30);
+    const [days, setDays] = useState(14);
 
     const fetchStats = useCallback(async () => {
-        setLoading(true);
         setError(null);
         try {
             const res = await fetch(`/api/stats?days=${days}`);
             const json = await res.json();
-            if (json.success) {
-                setStats(json.stats);
-            } else {
-                setError(json.error || "Failed to load stats");
-            }
+            if (!json.success) throw new Error(json.error || "Failed to load stats");
+            setStats(json.stats);
         } catch (err) {
             setError(err.message);
-        } finally {
-            setLoading(false);
         }
     }, [days]);
 
     useEffect(() => {
         fetchStats();
-    }, [fetchStats, days]);
+    }, [fetchStats]);
 
-    if (loading) {
-        return (
-            <div className="flex flex-col items-center justify-center py-20">
-                <div className="w-10 h-10 border-3 border-blue-500/30 border-t-blue-500 rounded-full animate-spin mb-4" />
-                <p className="text-slate-400">Loading statistics...</p>
-            </div>
-        );
+    async function handleReset() {
+        if (!confirm("Reset all statistics? This can't be undone.")) return;
+        try {
+            const res = await fetch("/api/stats", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ confirm: true }),
+            });
+            const json = await res.json();
+            if (!json.success) throw new Error(json.error || "Failed to reset stats");
+            await fetchStats();
+        } catch (err) {
+            setError(err.message);
+        }
     }
 
     if (error) {
         return (
             <div className="text-center py-12">
                 <p className="text-red-400 mb-4">{error}</p>
-                <button onClick={fetchStats} className="btn btn-generate">
-                    Retry
-                </button>
+                <button onClick={fetchStats} className="btn btn-generate">Retry</button>
             </div>
         );
     }
 
     if (!stats) {
         return (
-            <div className="text-center py-12 text-slate-400">
-                No statistics available yet.
+            <div className="loading-container">
+                <div className="loading-spinner" />
+                <p className="loading-text">Loading statistics...</p>
             </div>
         );
     }
 
-    const { totalPosts, platformStats, dailyStats, successRates } = stats;
-    const platforms = [
-        { key: 'x', name: 'X / Twitter', color: '#1d9bf0', icon: '𝕏' },
-        { key: 'instagram', name: 'Instagram', color: '#E4405F', icon: '📷' },
-        { key: 'threads', name: 'Threads', color: '#000000', icon: '@' },
-    ];
-
-    // Sort daily stats by date (ascending)
-    const sortedDaily = Object.entries(dailyStats)
-        .sort(([a], [b]) => new Date(a) - new Date(b))
-        .slice(-14); // Show last 14 days
-
-    const maxDaily = Math.max(...Object.values(dailyStats), 1);
+    const { today, week, generations, models, platforms, totalPosts } = stats;
+    const succeeded = generations.total - generations.failed;
 
     return (
-        <div className="space-y-6 fade-in">
-            {/* Header */}
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-                <div>
-                    <h2 className="text-2xl font-bold text-white mb-1">Statistics</h2>
-                    <p className="text-slate-400 text-sm">Your posting activity and platform performance</p>
-                </div>
-                <div className="flex items-center gap-2">
-                    <label className="text-sm text-slate-400">Days:</label>
-                    <select
-                        value={days}
-                        onChange={(e) => setDays(Number(e.target.value))}
-                        className="bg-slate-800 border border-slate-700 text-white text-sm rounded-lg px-3 py-2 focus:outline-none focus:border-blue-500"
-                    >
-                        <option value={7}>Last 7 days</option>
-                        <option value={14}>Last 14 days</option>
-                        <option value={30}>Last 30 days</option>
-                        <option value={90}>Last 90 days</option>
-                    </select>
-                </div>
-            </div>
-
-            {/* Total Posts Card */}
-            <div className="bg-gradient-to-br from-blue-600/10 to-purple-600/10 border border-blue-500/20 rounded-xl p-6 text-center">
-                <div className="text-5xl font-bold text-white mb-2">{totalPosts}</div>
-                <div className="text-blue-400 font-medium uppercase tracking-wide text-sm">Total Posts</div>
-                <p className="text-slate-400 text-xs mt-2">All-time posting across all platforms</p>
-            </div>
-
-            {/* Platform Breakdown */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                {platforms.map(({ key, name, color, icon }) => {
-                    const count = platformStats[key] || 0;
-                    const percentage = successRates[key]?.percentage || 0;
-                    return (
-                        <div
-                            key={key}
-                            className="bg-slate-800/30 border border-slate-700/50 rounded-xl p-5 hover:border-blue-500/30 transition-colors"
+        <div className="space-y-4 fade-in">
+            <div className="flex flex-wrap justify-between items-center gap-3">
+                <h2 className="text-2xl font-bold text-white">Stats</h2>
+                <div role="group" aria-label="Days in the charts" className="flex gap-1 p-1 bg-slate-900 border border-slate-700 rounded-lg">
+                    {RANGES.map((range) => (
+                        <button
+                            key={range}
+                            aria-pressed={days === range}
+                            onClick={() => setDays(range)}
+                            className={`px-3 py-1.5 rounded-md text-sm font-semibold ${days === range ? "bg-white text-black" : "text-slate-400 hover:text-white"}`}
                         >
-                            <div className="flex items-center gap-3 mb-3">
-                                <span className="text-2xl">{icon}</span>
-                                <span className="font-semibold text-white">{name}</span>
-                            </div>
-                            <div className="text-4xl font-bold mb-1" style={{ color }}>{count}</div>
-                            <div className="text-slate-400 text-sm">posts</div>
-                            <div className="mt-3 bg-slate-700/50 rounded-full h-2 overflow-hidden">
-                                <div
-                                    className="h-full rounded-full transition-all"
-                                    style={{ width: `${percentage}%`, backgroundColor: color }}
-                                />
-                            </div>
-                            <div className="text-xs text-slate-500 mt-1">{percentage}% of total</div>
-                        </div>
-                    );
-                })}
+                            {range} days
+                        </button>
+                    ))}
+                </div>
             </div>
 
-            {/* Daily Activity Chart */}
-            <div className="bg-slate-800/30 border border-slate-700/50 rounded-xl p-6">
-                <h3 className="text-lg font-semibold text-white mb-4">Daily Activity (Last {sortedDaily.length} Days)</h3>
-                {sortedDaily.length === 0 ? (
-                    <p className="text-slate-400 text-center py-8">No activity yet</p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <Tile label="Written today" value={formatCount(today.generated)} note={`${formatCount(week.generated)} in 7 days`} />
+                <Tile label="Posted today" value={formatCount(today.posted)} note={`${formatCount(week.posted)} in 7 days`} />
+                <Tile label="Tokens today" value={formatCount(today.tokens)} note={`${formatCount(week.tokens)} in 7 days`} />
+                <Tile
+                    label="Average time"
+                    value={generations.averageMs === null ? "-" : formatDuration(generations.averageMs)}
+                    note="per generation, 7 days"
+                />
+            </div>
+
+            <DailyChart title="Posts per day" days={stats.days} series={POST_SERIES} />
+            <DailyChart title="Tokens per day" days={stats.days} series={TOKEN_SERIES} format={formatCount} />
+
+            <section className="bg-slate-900 border border-slate-700 rounded-xl p-5">
+                <h3 className="font-semibold text-white">Models, last 7 days</h3>
+                {models.length === 0 ? (
+                    <p className="text-sm text-slate-400 mt-2">Generate a batch and the models it used show up here.</p>
                 ) : (
-                    <div className="space-y-3">
-                        {sortedDaily.map(([date, count]) => {
-                            const dateObj = new Date(date + "T00:00:00");
-                            const formatted = dateObj.toLocaleDateString("en-US", {
-                                month: "short",
-                                day: "numeric",
-                            });
-                            const percent = (count / maxDaily) * 100;
-                            return (
-                                <div key={date} className="flex items-center gap-4">
-                                    <div className="w-20 text-xs text-slate-400 text-right font-mono">
-                                        {formatted}
-                                    </div>
-                                    <div className="flex-1 bg-slate-700/50 rounded-full h-6 overflow-hidden relative">
-                                        <div
-                                            className="h-full bg-gradient-to-r from-blue-500 to-purple-500 rounded-full transition-all duration-500"
-                                            style={{ width: `${percent}%` }}
-                                        />
-                                        <div className="absolute inset-0 flex items-center justify-start pl-3">
-                                            <span className="text-xs font-bold text-white drop-shadow-md">
-                                                {count}
-                                            </span>
-                                        </div>
-                                    </div>
-                                </div>
-                            );
-                        })}
-                    </div>
+                    <>
+                        <p className="text-sm text-slate-400 mt-1 mb-3">
+                            {succeeded} of {generations.total} generations worked. A model that fails is replaced by the next one.
+                        </p>
+                        <table className="w-full text-sm">
+                            <thead>
+                                <tr className="text-xs text-slate-500 text-right">
+                                    <th scope="col" className="font-medium text-left pb-2">Model</th>
+                                    <th scope="col" className="font-medium pb-2">Calls</th>
+                                    <th scope="col" className="font-medium pb-2">Failed</th>
+                                    <th scope="col" className="font-medium pb-2">Tokens</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {models.map(({ provider, model, calls, failed, tokens }) => (
+                                    <tr key={`${provider}:${model}`} className="border-t border-slate-700 text-right text-slate-300 tabular-nums">
+                                        <th scope="row" className="py-2.5 pr-2 text-left font-medium text-white break-all">
+                                            {shortModelName(model)}
+                                            <span className="block text-xs font-normal text-slate-500">{provider}</span>
+                                        </th>
+                                        <td>{calls}</td>
+                                        <td className={failed ? "text-yellow-400" : ""}>{failed}</td>
+                                        <td>{formatCount(tokens)}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </>
                 )}
-            </div>
+            </section>
 
-            {/* Reset Stats Button */}
-            <div className="text-center pt-4">
+            <section className="bg-slate-900 border border-slate-700 rounded-xl p-5 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h3 className="font-semibold text-white">{totalPosts} posted in total</h3>
+                    <p className="text-sm text-slate-400 mt-1">{platforms.x} on X, {platforms.threads} on Threads</p>
+                </div>
                 <button
-                    onClick={async () => {
-                        if (confirm("Are you sure you want to reset all statistics? This cannot be undone.")) {
-                            try {
-                                const res = await fetch("/api/stats", {
-                                    method: "POST",
-                                    headers: { "Content-Type": "application/json" },
-                                    body: JSON.stringify({ confirm: true }),
-                                });
-                                const json = await res.json();
-                                if (json.success) {
-                                    alert("Statistics reset successfully!");
-                                    fetchStats();
-                                } else {
-                                    alert("Failed to reset: " + json.error);
-                                }
-                            } catch (err) {
-                                alert("Error: " + err.message);
-                            }
-                        }
-                    }}
-                    className="px-6 py-3 bg-red-500/10 border border-red-500/30 text-red-400 rounded-lg hover:bg-red-500/20 transition-colors text-sm font-medium"
+                    onClick={handleReset}
+                    className="px-4 py-2 border border-red-500/30 text-red-400 rounded-lg hover:bg-red-500/10 transition-colors text-sm font-medium"
                 >
-                    Reset Statistics
+                    Reset stats
                 </button>
-            </div>
+            </section>
         </div>
     );
 }

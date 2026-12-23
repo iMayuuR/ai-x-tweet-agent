@@ -23,9 +23,9 @@ function createRedisStore(url, token) {
         remove: async (name, fields) => {
             if (fields.length > 0) await redis.hdel(key(name), ...fields);
         },
-        increment: async (name, fields) => {
+        add: async (name, amounts) => {
             const tx = redis.multi();
-            for (const field of fields) tx.hincrby(key(name), field, 1);
+            for (const [field, amount] of Object.entries(amounts)) tx.hincrby(key(name), field, amount);
             await tx.exec();
         },
         replace: async (name, values) => {
@@ -71,10 +71,10 @@ function createFileStore(dir) {
                 Object.fromEntries(Object.entries(data).filter(([field]) => !fields.includes(field)))
             );
         },
-        increment: (name, fields) =>
+        add: (name, amounts) =>
             update(name, (data) => {
                 const next = { ...data };
-                for (const field of fields) next[field] = (Number(next[field]) || 0) + 1;
+                for (const [field, amount] of Object.entries(amounts)) next[field] = (Number(next[field]) || 0) + amount;
                 return next;
             }),
         replace: (name, values) => update(name, () => values),

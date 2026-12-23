@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { generateTweets } from "@/lib/agents";
-import { cacheTweets, cleanupOldTweets } from "@/lib/cache";
+import { cleanupOldTweets } from "@/lib/cache";
+import { runGeneration } from "@/lib/generation";
 import { safeEqual } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -31,10 +31,9 @@ export async function GET(request) {
         console.log(`[CRON] Cleaned up ${deleted} old tweet file(s)`);
 
         // Generate fresh tweets
-        const tweets = await generateTweets();
-        const cached = await cacheTweets(tweets);
+        const cached = await runGeneration({ trigger: "daily" });
 
-        console.log(`[CRON] Generated ${tweets.length} tweets for ${cached.date}`);
+        console.log(`[CRON] Generated ${cached.tweets.length} tweets for ${cached.date}`);
 
         return NextResponse.json({
             success: true,

@@ -165,14 +165,11 @@ export default function TweetCard({
 
     return (
         <div
-            className={`flex flex-col bg-[#1e293b] rounded-xl overflow-hidden border transition-all duration-300 ${isTweeted
+            className={`flex flex-col bg-[#0a0a0a] rounded-xl overflow-hidden border transition-all duration-300 ${isTweeted
                 ? "border-green-500/30 opacity-75"
-                : "border-[#334155] hover:border-blue-500/50 hover:shadow-lg hover:shadow-blue-500/10"
+                : "border-slate-700 hover:border-slate-600"
                 } ${isTweeted ? 'tweeted' : ''}`}
         >
-            {/* Top border gradient */}
-            <div className={`h-1.5 w-full ${isTweeted ? "bg-green-500/30" : postedTo.length > 0 ? "bg-gradient-to-r from-green-400 to-emerald-500" : "bg-gradient-to-r from-blue-600 to-cyan-500"}`} />
-
             {/* Platform posted indicators */}
             {postedTo.length > 0 && (
                 <div className="flex gap-1 px-3 py-2 bg-slate-900/30 border-b border-slate-700/30">
@@ -334,7 +331,7 @@ export default function TweetCard({
                         onClick={() => onMarkTweeted?.(date, index)}
                         className={`px-4 py-2.5 rounded-full text-xs font-bold tracking-wide transition-all flex-shrink-0 ${isTweeted
                             ? "bg-slate-800 text-slate-400 hover:bg-slate-700"
-                            : "bg-blue-600 text-white shadow-lg shadow-blue-500/20 hover:bg-blue-500"
+                            : "bg-white text-black hover:bg-slate-200"
                             } disabled:opacity-50 disabled:cursor-not-allowed min-h-[44px]`}
                     >
                         {markDisabled ? "LOCKED" : isTweeted ? "UNDO" : "MARK DONE"}

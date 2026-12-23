@@ -5,7 +5,7 @@ export async function middleware(request) {
     const { pathname } = request.nextUrl;
 
     // Allow public paths (/api/cron checks CRON_SECRET itself)
-    const publicPaths = ["/login", "/api/auth", "/api/cron", "/api/daily", "/api/config"];
+    const publicPaths = ["/login", "/api/auth", "/api/cron"];
     if (publicPaths.some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
         return NextResponse.next();
     }

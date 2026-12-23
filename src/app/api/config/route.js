@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getLLMStatus } from "@/lib/llm";
 import { getPlatformSupport } from "@/lib/platforms";
+import { getLastGeneration } from "@/lib/stats";
 
 export const dynamic = "force-dynamic";
 
@@ -15,10 +16,17 @@ export async function GET() {
   const twitterConfigured = support.x.configured;
   const threadsConfigured = support.threads.configured;
 
+  // The models are still worth showing when the storage is down.
+  const lastGeneration = await getLastGeneration().catch((error) => {
+    console.error("Failed to read the last generation:", error);
+    return null;
+  });
+
   return NextResponse.json({
     success: true,
     config: {
       llm: getLLMStatus(),
+      lastGeneration,
       platforms: {
         x: {
           configured: twitterConfigured,
