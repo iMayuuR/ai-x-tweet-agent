@@ -128,6 +128,29 @@ export async function getRecentPosts(limit = 60) {
     return (await readRuns()).flatMap((run) => normalizeTweets(run.tweets)).slice(0, limit);
 }
 
+/**
+ * Every saved post, newest first and without repeats. A post is stored in its day and in its
+ * run, and is marked as posted in only one of them, so the marks of both are combined.
+ */
+export async function getAllPosts() {
+    const [runs, days] = await Promise.all([readRuns(), store.getAll(DAYS)]);
+    const dayBatches = pruneRuns(Object.entries(days).map(([date, day]) => ({ ...day, date })));
+
+    const posts = new Map();
+    for (const batch of [...runs, ...dayBatches]) {
+        for (const tweet of normalizeTweets(batch.tweets)) {
+            const known = posts.get(tweet.text);
+            if (known) {
+                known.posted ||= tweet.posted;
+                known.postedTo = [...new Set([...known.postedTo, ...tweet.postedTo])];
+            } else if (tweet.text) {
+                posts.set(tweet.text, { ...tweet, date: batch.date, generatedAt: batch.generatedAt });
+            }
+        }
+    }
+    return [...posts.values()].sort((a, b) => new Date(b.generatedAt) - new Date(a.generatedAt));
+}
+
 export async function cacheTweets(tweets) {
     const today = getTodayDate();
     const generatedAt = new Date().toISOString();

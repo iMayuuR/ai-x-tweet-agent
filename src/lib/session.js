@@ -47,8 +47,13 @@ export function isAuthDisabled() {
     return !process.env.AUTH_PASSWORD && process.env.NODE_ENV !== "production";
 }
 
+/** Sign with the password. `purpose` keeps one kind of token from passing as another. */
+export function signFor(purpose, payload) {
+    return hmac(process.env.AUTH_PASSWORD, `${purpose}:${payload}`);
+}
+
 function sign(payload) {
-    return hmac(process.env.AUTH_PASSWORD, `session:${payload}`);
+    return signFor("session", payload);
 }
 
 export async function createSessionToken() {

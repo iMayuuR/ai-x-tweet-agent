@@ -1,6 +1,6 @@
-import { generateTweets } from "./agents";
-import { cacheTweets } from "./cache";
-import { recordGeneration } from "./stats";
+import { generateTweets } from "./agents.js";
+import { cacheTweets } from "./cache.js";
+import { recordGeneration } from "./stats.js";
 
 /** Generate a batch, save it and record its time, models and tokens, also when it fails. */
 export async function runGeneration({ trigger, avoidTweets }) {
