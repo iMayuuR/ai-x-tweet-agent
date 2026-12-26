@@ -4,8 +4,9 @@ import { SESSION_COOKIE, isAuthDisabled, verifySessionToken } from "@/lib/sessio
 export async function middleware(request) {
     const { pathname } = request.nextUrl;
 
-    // Allow public paths (/api/cron checks CRON_SECRET itself)
-    const publicPaths = ["/login", "/api/auth", "/api/cron"];
+    // Allow public paths. /api/cron checks CRON_SECRET itself, /api/mcp checks its own token,
+    // and the last two are how an MCP client gets that token.
+    const publicPaths = ["/login", "/api/auth", "/api/cron", "/api/mcp", "/api/oauth", "/.well-known"];
     if (publicPaths.some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
         return NextResponse.next();
     }

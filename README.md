@@ -116,6 +116,11 @@ npm run dev
 - `GET /api/stats` - Get posting, model and token statistics
 - `GET /api/config` - Get the models in use and the last generation's tokens
 - `POST /api/config` - Update platform credentials
+- `POST /api/mcp` - MCP server, see below
+
+## Use it from other Claude projects
+
+The app has an MCP server, so Claude can read its posts, stats and trending news, and generate new posts. Add `https://YOUR-APP.vercel.app/api/mcp` as a custom connector and sign in with the app's password. See [mcp-server/README.md](mcp-server/README.md) for the steps and for running it locally.
 
 ## Mobile Experience
 

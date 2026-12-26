@@ -39,6 +39,12 @@ const AGENTS = {
     rework: "Fixes or drops what was flagged",
 };
 
+const TRIGGER_LABELS = {
+    daily: "by the daily run",
+    manual: "started by you",
+    mcp: "started from Claude",
+};
+
 function Card({ title, children }) {
     return (
         <section className="bg-slate-900 border border-slate-700 rounded-xl p-5">
@@ -67,7 +73,7 @@ function LastGeneration({ generation }) {
     return (
         <>
             <p className="text-sm text-slate-400 mb-4">
-                {when}, {trigger === "daily" ? "by the daily run" : "started by you"}
+                {when}, {TRIGGER_LABELS[trigger] || TRIGGER_LABELS.manual}
             </p>
             {error && <p className="text-sm text-red-400 mb-4">Failed: {error}</p>}
             <dl className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-4">
