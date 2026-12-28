@@ -91,6 +91,7 @@ export default function TweetCard({
     const [copied, setCopied] = useState(false);
     const [postingToPlatform, setPostingToPlatform] = useState(null);
     const [version, setVersion] = useState("x");
+    const [isPostOpen, setIsPostOpen] = useState(false); // Lets a done card show its post again
     const [cardImage, setCardImage] = useState(null); // Set when the link has no preview of its own
 
     const xText = removeBlankLines(typeof tweet === "string" ? tweet : tweet.text);
@@ -162,167 +163,218 @@ export default function TweetCard({
 
     const platform = PLATFORMS[version];
     const alreadyPosted = postedTo.includes(version);
+    const isFlipped = isTweeted && !isPostOpen;
+
+    const toggleDone = () => {
+        setIsPostOpen(false);
+        onMarkTweeted?.(date, index);
+    };
 
     return (
-        <div
-            className={`flex flex-col bg-[#0a0a0a] rounded-xl overflow-hidden border transition-all duration-300 ${isTweeted
-                ? "border-green-500/30 opacity-75"
-                : "border-slate-700 hover:border-slate-600"
-                } ${isTweeted ? 'tweeted' : ''}`}
-        >
-            {/* Platform posted indicators */}
-            {postedTo.length > 0 && (
-                <div className="flex gap-1 px-3 py-2 bg-slate-900/30 border-b border-slate-700/30">
-                    {postedTo.map(platform => {
-                        const config = PLATFORMS[platform];
-                        if (!config) return null;
-                        return (
-                            <span
-                                key={platform}
-                                className="text-[10px] font-bold px-2 py-0.5 rounded flex items-center gap-1"
-                                style={{
-                                    backgroundColor: `${config.color}20`,
-                                    color: config.color,
-                                    border: `1px solid ${config.color}40`
-                                }}
-                                title={`Posted to ${config.name}`}
-                            >
-                                {(() => {
-                                    const Icon = config.icon;
-                                    return <Icon className="w-3 h-3 text-current" style={{ color: config.color }} />;
-                                })()}
-                                <span className="hidden sm:inline">{config.name}</span>
-                            </span>
-                        );
-                    })}
-                </div>
-            )}
+        <div className={`flip-card ${isFlipped ? "flipped" : ""}`}>
+            <div className="flip-card-inner">
+                <div
+                    inert={isFlipped}
+                    className={`flip-card-face flex flex-col bg-[#0a0a0a] rounded-xl overflow-hidden border transition-colors duration-300 ${isTweeted
+                        ? "border-green-500/30"
+                        : "border-slate-700 hover:border-slate-600"
+                        }`}
+                >
+                    {/* Platform posted indicators */}
+                    {postedTo.length > 0 && (
+                        <div className="flex gap-1 px-3 py-2 bg-slate-900/30 border-b border-slate-700/30">
+                            {postedTo.map(platform => {
+                                const config = PLATFORMS[platform];
+                                if (!config) return null;
+                                return (
+                                    <span
+                                        key={platform}
+                                        className="text-[10px] font-bold px-2 py-0.5 rounded flex items-center gap-1"
+                                        style={{
+                                            backgroundColor: `${config.color}20`,
+                                            color: config.color,
+                                            border: `1px solid ${config.color}40`
+                                        }}
+                                        title={`Posted to ${config.name}`}
+                                    >
+                                        {(() => {
+                                            const Icon = config.icon;
+                                            return <Icon className="w-3 h-3 text-current" style={{ color: config.color }} />;
+                                        })()}
+                                        <span className="hidden sm:inline">{config.name}</span>
+                                    </span>
+                                );
+                            })}
+                        </div>
+                    )}
 
-            <PostImage tweet={tweet} postText={postText} onCard={setCardImage} />
+                    <PostImage tweet={tweet} postText={postText} onCard={setCardImage} />
 
-            {/* Content Body */}
-            <div className="p-5 flex-1 flex flex-col">
-                <div className="flex justify-between items-start mb-4">
-                    <div className="flex items-center gap-3 flex-wrap">
-                        <span className="text-xs font-mono text-slate-400 uppercase tracking-wider bg-slate-800/50 px-2 py-0.5 rounded">
-                            {freshnessLabel} - #{index + 1}
-                        </span>
-                        {/* Freshness Badge */}
-                        {sourceAge && sourceAge !== "Fresh" && (
-                            <div className="group relative flex items-center cursor-help">
-                                <span className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded border flex items-center gap-1 ${sourceAge.includes("d")
-                                    ? "bg-orange-500/10 text-orange-400 border-orange-500/20"
-                                    : "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                                    }`}>
-                                    <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse"></span>
-                                    {sourceAge}
+                    {/* Content Body */}
+                    <div className="p-5 flex-1 flex flex-col">
+                        <div className="flex justify-between items-start mb-4">
+                            <div className="flex items-center gap-3 flex-wrap">
+                                <span className="text-xs font-mono text-slate-400 uppercase tracking-wider bg-slate-800/50 px-2 py-0.5 rounded">
+                                    {freshnessLabel} - #{index + 1}
                                 </span>
-                                <div className="absolute bottom-full left-0 mb-2 px-3 py-1.5 bg-slate-900 border border-slate-700 text-xs text-slate-200 rounded shadow-xl opacity-0 group-hover:opacity-100 transition-all whitespace-nowrap pointer-events-none z-20">
-                                    Source: {sourceAge}
-                                </div>
+                                {/* Freshness Badge */}
+                                {sourceAge && sourceAge !== "Fresh" && (
+                                    <div className="group relative flex items-center cursor-help">
+                                        <span className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded border flex items-center gap-1 ${sourceAge.includes("d")
+                                            ? "bg-orange-500/10 text-orange-400 border-orange-500/20"
+                                            : "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
+                                            }`}>
+                                            <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse"></span>
+                                            {sourceAge}
+                                        </span>
+                                        <div className="absolute bottom-full left-0 mb-2 px-3 py-1.5 bg-slate-900 border border-slate-700 text-xs text-slate-200 rounded shadow-xl opacity-0 group-hover:opacity-100 transition-all whitespace-nowrap pointer-events-none z-20">
+                                            Source: {sourceAge}
+                                        </div>
+                                    </div>
+                                )}
                             </div>
-                        )}
-                    </div>
 
-                    <div className="flex items-center gap-2">
-                        {isTweeted && (
-                            <span className="px-2 py-0.5 bg-green-500/10 text-green-400 text-[10px] font-bold rounded-full border border-green-500/20 uppercase tracking-wide">
-                                Done
-                            </span>
+                            <div className="flex items-center gap-2">
+                                {isTweeted && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsPostOpen(false)}
+                                        className="px-3 min-h-[44px] bg-green-500/10 text-green-400 text-xs font-bold rounded-full border border-green-500/20"
+                                    >
+                                        Done, flip back
+                                    </button>
+                                )}
+                                <span
+                                    title={`Length as ${platform.name} counts it`}
+                                    className={`text-xs font-mono ${isWarning ? "text-red-400 font-bold" : "text-slate-500"}`}
+                                >
+                                    {charCount}/{limit}
+                                </span>
+                            </div>
+                        </div>
+
+                        {/* Pick which platform's post to see, copy and share */}
+                        <div role="tablist" aria-label="Post version" className="flex gap-1 p-1 mb-4 bg-slate-900/50 border border-slate-700/50 rounded-lg">
+                            {Object.keys(VERSIONS).map((key) => (
+                                <button
+                                    key={key}
+                                    role="tab"
+                                    aria-selected={version === key}
+                                    onClick={() => setVersion(key)}
+                                    className={`flex-1 min-h-[44px] rounded-md flex items-center justify-center gap-2 text-sm font-semibold transition-colors ${version === key
+                                        ? "bg-slate-700 text-white"
+                                        : "text-slate-400 hover:text-white"
+                                        }`}
+                                >
+                                    {PLATFORMS[key].icon({ className: "w-4 h-4" })}
+                                    {PLATFORMS[key].name}
+                                </button>
+                            ))}
+                        </div>
+
+                        {version === "threads" && !threadsText && (
+                            <p className="text-xs text-amber-400 mb-3">No separate Threads version for this one, so this is the X post.</p>
                         )}
-                        <span
-                            title={`Length as ${platform.name} counts it`}
-                            className={`text-xs font-mono ${isWarning ? "text-red-400 font-bold" : "text-slate-500"}`}
-                        >
-                            {charCount}/{limit}
-                        </span>
+
+                        <p className="text-slate-200 text-[15px] leading-relaxed whitespace-pre-wrap break-words font-medium flex-1 mb-4">
+                            {renderTweetText(postText)}
+                        </p>
+
+                        {/* Actions Footer */}
+                        <div className="pt-4 border-t border-slate-700/50 flex items-center justify-between mt-auto gap-2">
+                            {/* Platform actions */}
+                            <div className="flex items-center gap-2 flex-wrap">
+                                {/* Copy button (always visible) */}
+                                <button
+                                    onClick={handleCopy}
+                                    disabled={postingToPlatform === 'copy'}
+                                    className={`p-2.5 rounded-lg transition-all duration-200 flex items-center gap-1 min-h-[44px] min-w-[44px] justify-center ${copied
+                                        ? "bg-green-500/10 text-green-400 border border-green-500/30"
+                                        : postingToPlatform === 'copy'
+                                            ? "bg-blue-500/20 text-blue-400"
+                                            : "bg-slate-800/50 text-slate-400 hover:bg-slate-700 hover:text-white border border-slate-700"
+                                        }`}
+                                    title={copied ? "Copied!" : "Copy"}
+                                >
+                                    {copied ? (
+                                        <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                                        </svg>
+                                    ) : postingToPlatform === 'copy' ? (
+                                        <svg className="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24">
+                                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                                        </svg>
+                                    ) : (
+                                        PLATFORMS.copy.icon({ className: 'w-5 h-5' })
+                                    )}
+                                    <span className="text-xs font-medium hidden sm:inline">{copied ? 'Copied!' : 'Copy'}</span>
+                                </button>
+
+                                {/* Post the version on screen */}
+                                <button
+                                    onClick={() => handlePlatformPost(version)}
+                                    disabled={postingToPlatform !== null}
+                                    className={`p-2.5 rounded-lg transition-all duration-200 flex items-center gap-1.5 min-h-[44px] justify-center ${alreadyPosted
+                                        ? "bg-green-500/10 text-green-400 border border-green-500/30"
+                                        : `${platform.hoverClass} ${platform.textClass} border ${platform.borderClass}`
+                                        } disabled:opacity-50`}
+                                    title={`${platform.label}${alreadyPosted ? " (posted)" : ""}`}
+                                >
+                                    {platform.icon({ className: "w-5 h-5" })}
+                                    <span className="text-xs font-medium">{alreadyPosted ? "Post again" : "Post"}</span>
+                                </button>
+                            </div>
+
+                            {/* Mark as done button */}
+                            <button
+                                disabled={markDisabled || postingToPlatform !== null}
+                                onClick={toggleDone}
+                                className={`px-4 py-2.5 rounded-full text-xs font-bold tracking-wide transition-all flex-shrink-0 ${isTweeted
+                                    ? "bg-slate-800 text-slate-400 hover:bg-slate-700"
+                                    : "bg-white text-black hover:bg-slate-200"
+                                    } disabled:opacity-50 disabled:cursor-not-allowed min-h-[44px]`}
+                            >
+                                {markDisabled ? "LOCKED" : isTweeted ? "UNDO" : "MARK DONE"}
+                            </button>
+                        </div>
                     </div>
                 </div>
 
-                {/* Pick which platform's post to see, copy and share */}
-                <div role="tablist" aria-label="Post version" className="flex gap-1 p-1 mb-4 bg-slate-900/50 border border-slate-700/50 rounded-lg">
-                    {Object.keys(VERSIONS).map((key) => (
+                {/* Back of the card, shown once the post is done */}
+                <div
+                    inert={!isFlipped}
+                    className="flip-card-face flip-card-back rounded-xl border border-green-500/40 flex flex-col items-center justify-center text-center p-6"
+                >
+                    <svg className="done-tick w-24 h-24 text-green-400" viewBox="0 0 52 52" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <circle pathLength="1" cx="26" cy="26" r="23" />
+                        <path pathLength="1" d="M15 27l7.5 7.5L37.5 19" />
+                    </svg>
+                    <p role="status" className="mt-5 text-3xl font-extrabold text-white">{isFlipped ? "Done!" : ""}</p>
+                    {postedTo.length > 0 && (
+                        <p className="mt-1 text-sm text-green-400">
+                            Posted to {postedTo.map((key) => PLATFORMS[key]?.name).filter(Boolean).join(" and ")}
+                        </p>
+                    )}
+                    <p className="mt-4 max-w-sm text-sm text-slate-300 line-clamp-3 break-words">{xText}</p>
+                    <div className="mt-6 flex gap-3">
                         <button
-                            key={key}
-                            role="tab"
-                            aria-selected={version === key}
-                            onClick={() => setVersion(key)}
-                            className={`flex-1 min-h-[44px] rounded-md flex items-center justify-center gap-2 text-sm font-semibold transition-colors ${version === key
-                                ? "bg-slate-700 text-white"
-                                : "text-slate-400 hover:text-white"
-                                }`}
+                            type="button"
+                            onClick={() => setIsPostOpen(true)}
+                            className="min-h-[44px] px-5 rounded-full text-sm font-semibold bg-white text-black hover:bg-slate-200 transition-colors"
                         >
-                            {PLATFORMS[key].icon({ className: "w-4 h-4" })}
-                            {PLATFORMS[key].name}
+                            View post
                         </button>
-                    ))}
-                </div>
-
-                {version === "threads" && !threadsText && (
-                    <p className="text-xs text-amber-400 mb-3">No separate Threads version for this one, so this is the X post.</p>
-                )}
-
-                <p className="text-slate-200 text-[15px] leading-relaxed whitespace-pre-wrap break-words font-medium flex-1 mb-4">
-                    {renderTweetText(postText)}
-                </p>
-
-                {/* Actions Footer */}
-                <div className="pt-4 border-t border-slate-700/50 flex items-center justify-between mt-auto gap-2">
-                    {/* Platform actions */}
-                    <div className="flex items-center gap-2 flex-wrap">
-                        {/* Copy button (always visible) */}
-                        <button
-                            onClick={handleCopy}
-                            disabled={postingToPlatform === 'copy'}
-                            className={`p-2.5 rounded-lg transition-all duration-200 flex items-center gap-1 min-h-[44px] min-w-[44px] justify-center ${copied
-                                ? "bg-green-500/10 text-green-400 border border-green-500/30"
-                                : postingToPlatform === 'copy'
-                                    ? "bg-blue-500/20 text-blue-400"
-                                    : "bg-slate-800/50 text-slate-400 hover:bg-slate-700 hover:text-white border border-slate-700"
-                                }`}
-                            title={copied ? "Copied!" : "Copy"}
-                        >
-                            {copied ? (
-                                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                                </svg>
-                            ) : postingToPlatform === 'copy' ? (
-                                <svg className="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24">
-                                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                                </svg>
-                            ) : (
-                                PLATFORMS.copy.icon({ className: 'w-5 h-5' })
-                            )}
-                            <span className="text-xs font-medium hidden sm:inline">{copied ? 'Copied!' : 'Copy'}</span>
-                        </button>
-
-                        {/* Post the version on screen */}
-                        <button
-                            onClick={() => handlePlatformPost(version)}
-                            disabled={postingToPlatform !== null}
-                            className={`p-2.5 rounded-lg transition-all duration-200 flex items-center gap-1.5 min-h-[44px] justify-center ${alreadyPosted
-                                ? "bg-green-500/10 text-green-400 border border-green-500/30"
-                                : `${platform.hoverClass} ${platform.textClass} border ${platform.borderClass}`
-                                } disabled:opacity-50`}
-                            title={`${platform.label}${alreadyPosted ? " (posted)" : ""}`}
-                        >
-                            {platform.icon({ className: "w-5 h-5" })}
-                            <span className="text-xs font-medium">{alreadyPosted ? "Post again" : "Post"}</span>
-                        </button>
+                        {!markDisabled && (
+                            <button
+                                type="button"
+                                onClick={toggleDone}
+                                className="min-h-[44px] px-5 rounded-full text-sm font-semibold border border-slate-600 text-slate-200 hover:bg-white/10 transition-colors"
+                            >
+                                Undo
+                            </button>
+                        )}
                     </div>
-
-                    {/* Mark as done button */}
-                    <button
-                        disabled={markDisabled || postingToPlatform !== null}
-                        onClick={() => onMarkTweeted?.(date, index)}
-                        className={`px-4 py-2.5 rounded-full text-xs font-bold tracking-wide transition-all flex-shrink-0 ${isTweeted
-                            ? "bg-slate-800 text-slate-400 hover:bg-slate-700"
-                            : "bg-white text-black hover:bg-slate-200"
-                            } disabled:opacity-50 disabled:cursor-not-allowed min-h-[44px]`}
-                    >
-                        {markDisabled ? "LOCKED" : isTweeted ? "UNDO" : "MARK DONE"}
-                    </button>
                 </div>
             </div>
         </div>

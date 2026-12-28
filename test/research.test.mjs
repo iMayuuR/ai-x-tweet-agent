@@ -28,3 +28,14 @@ test("a missing, tiny or fake preview is dropped, so the post gets a card", asyn
     assert.equal(await findImage(t, () => new Response("<html>", { headers: { "content-type": "text/html" } })), null);
     assert.equal(await findImage(t, image(200), '<meta property="og:image:width" content="96">'), null);
 });
+
+test("the feed's picture is used only when the page refuses this server", async (t) => {
+    const feedImage = "https://cdn.test/feed.png";
+    let page = () => new Response("Just a moment", { status: 403 });
+    t.mock.method(globalThis, "fetch", async (url) => (String(url) === PAGE ? page() : image(200)()));
+    assert.equal((await researchStory(PAGE, { feedImage })).imageUrl, feedImage);
+    assert.equal((await researchStory(PAGE)).imageUrl, null);
+
+    page = () => new Response("<title>No preview here</title>", { headers: { "content-type": "text/html" } });
+    assert.equal((await researchStory(PAGE, { feedImage })).imageUrl, null);
+});

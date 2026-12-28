@@ -289,7 +289,8 @@ export default function Home() {
             const res = await fetch("/api/mark", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ date: targetDate, index }),
+                // Say which state: a post sent to X or Threads is already marked there but not on this screen.
+                body: JSON.stringify({ date: targetDate, index, posted: next }),
             });
             const json = await res.json();
 

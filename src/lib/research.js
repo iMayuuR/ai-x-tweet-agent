@@ -131,16 +131,25 @@ async function fetchReadme(url, timeoutMs) {
     }
 }
 
-/** Returns page details, or null when the link is dead or not a public page. */
-export async function researchStory(url, timeoutMs = PAGE_TIMEOUT_MS) {
+/**
+ * Returns page details, or null when the link is dead or not a public page.
+ * `feedImage` is the picture from the story's feed. It stands in for the preview only when the page
+ * refuses this server: people and X still see the page's own preview, which is mostly that picture.
+ */
+export async function researchStory(url, { feedImage = null, timeoutMs = PAGE_TIMEOUT_MS } = {}) {
     if (!isPublicUrl(url)) return null;
 
-    const [page, readme] = await Promise.all([fetchPage(url, timeoutMs), fetchReadme(url, timeoutMs)]);
+    const [page, readme] = await Promise.all([fetchPage(url, feedImage, timeoutMs), fetchReadme(url, timeoutMs)]);
     return page && { ...page, details: readme || page.details };
 }
 
-async function fetchPage(url, timeoutMs) {
-    const nothing = { description: "", details: "", imageUrl: null, handle: null };
+async function fetchPage(url, feedImage, timeoutMs) {
+    const unreadable = async () => ({
+        description: "",
+        details: "",
+        imageUrl: feedImage && isPublicUrl(feedImage) && await isUsableImage(feedImage, {}, IMAGE_TIMEOUT_MS) ? feedImage : null,
+        handle: null,
+    });
     try {
         const response = await fetch(url, {
             headers: { "User-Agent": USER_AGENT, Accept: "text/html" },
@@ -149,7 +158,7 @@ async function fetchPage(url, timeoutMs) {
         });
         if (DEAD_STATUSES.has(response.status)) return null;
         // Many sites block bots but work for people, so keep the story.
-        if (!response.ok || !response.headers.get("content-type")?.includes("html")) return nothing;
+        if (!response.ok || !response.headers.get("content-type")?.includes("html")) return unreadable();
 
         const html = (await response.text()).slice(0, MAX_HTML_LENGTH);
         const meta = readMetaTags(html);
@@ -162,6 +171,6 @@ async function fetchPage(url, timeoutMs) {
             handle: readHandle(meta),
         };
     } catch {
-        return nothing;
+        return unreadable();
     }
 }

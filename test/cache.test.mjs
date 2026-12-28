@@ -35,3 +35,11 @@ test("generating tweets deletes days and runs older than 7 days, and keeps stats
     assert.equal(stats.totalPosts, 5);
     assert.equal(stats.days.reduce((total, day) => total + day.posted, 0), 5);
 });
+
+test("marking done after posting keeps the post done instead of toggling it off", async () => {
+    const { date } = await cache.cacheTweets([{ text: "posted tweet" }]);
+    await cache.markTweeted(date, 0, "x");
+    assert.equal((await cache.markTweeted(date, 0, null, null, true)).posted, true);
+    assert.equal((await cache.markTweeted(date, 0, null, null, false)).posted, false);
+    assert.equal((await cache.markTweeted(date, 0)).posted, true);
+});

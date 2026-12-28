@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { buildCardUrl } from "@/lib/card";
 
 const FILE_NAME = "post-card.png";
+const MIN_PREVIEW_WIDTH = 200; // Smaller ones are tracking pixels or icons
 
 async function fetchCard(url) {
     const response = await fetch(url);
@@ -79,7 +80,11 @@ export default function PostImage({ tweet, postText, onCard }) {
                     alt={isPreview ? "Link preview" : "Card for this post"}
                     loading="lazy"
                     referrerPolicy="no-referrer"
-                    onLoad={() => !isPreview && setLoadedCardUrl(cardUrl)}
+                    onLoad={({ currentTarget }) => {
+                        if (!isPreview) setLoadedCardUrl(cardUrl);
+                        // SVGs may have no size of their own
+                        else if (currentTarget.naturalWidth > 0 && currentTarget.naturalWidth < MIN_PREVIEW_WIDTH) setFailedUrl(previewUrl);
+                    }}
                     onError={() => isPreview && setFailedUrl(previewUrl)}
                     className="w-full aspect-[1.91/1] object-cover bg-slate-900"
                 />

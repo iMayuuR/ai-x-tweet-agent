@@ -195,10 +195,10 @@ export async function getLastDaysTweets(days = 3) {
 
 /**
  * Mark a tweet as posted. With a platform, the first post to that platform is
- * also counted in the stats. Without one, the posted mark is toggled.
+ * also counted in the stats. Without one, the mark becomes `posted`, or is toggled when that is null.
  * With a runId, the tweet is taken from that saved run instead of the day.
  */
-export async function markTweeted(dateStr, index, platform = null, runId = null) {
+export async function markTweeted(dateStr, index, platform = null, runId = null, posted = null) {
     if (!dateStr || typeof index !== "number") {
         return { ok: false, error: "Missing date or index" };
     }
@@ -217,8 +217,7 @@ export async function markTweeted(dateStr, index, platform = null, runId = null)
             if (isNewPost) tweet.postedTo.push(platform);
             tweet.posted = true;
         } else {
-            // Legacy toggle behavior (for manual mark button)
-            tweet.posted = !tweet.posted;
+            tweet.posted = posted ?? !tweet.posted;
         }
 
         await store.set(group, { [field]: { ...entry, tweets } }, getExpiry(entry.generatedAt));

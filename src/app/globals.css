@@ -1552,3 +1552,55 @@ body {
 .chart-day:focus-visible {
   outline-offset: -2px;
 }
+
+/* === DONE CARD FLIP === */
+.flip-card {
+  perspective: 1600px;
+}
+
+.flip-card-inner {
+  position: relative;
+  transform-style: preserve-3d;
+  transition: transform 0.65s cubic-bezier(0.4, 0.1, 0.2, 1);
+}
+
+.flip-card.flipped .flip-card-inner {
+  transform: rotateY(180deg);
+}
+
+.flip-card-face {
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+}
+
+.flip-card-back {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  transform: rotateY(180deg);
+  background: radial-gradient(circle at 50% 35%, #0b3d24 0%, #0a0a0a 70%);
+}
+
+/* The tick draws itself as the back comes into view */
+.done-tick > * {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+}
+
+.flipped .done-tick > * {
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 0.45s ease-out 0.35s;
+}
+
+.flipped .done-tick path {
+  transition-duration: 0.3s;
+  transition-delay: 0.7s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+  .flip-card-inner,
+  .flipped .done-tick > * {
+    transition: none;
+  }
+}
