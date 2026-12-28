@@ -33,3 +33,9 @@ test("long titles are cut at a word, and bad input still gives a card", () => {
     assert.ok(title.length <= 110 && title.endsWith("word…"));
     assert.equal(readCard(new URLSearchParams("stars=abc&url=%00")).title, "AI news");
 });
+
+test("the card names the site of an article", () => {
+    assert.equal(read({ card: { title: "A", url: "https://medium.com/@me/a" } }).label, "Medium");
+    assert.equal(read({ card: { title: "A", url: "https://me.medium.com/a" } }).label, "Medium");
+    assert.equal(read({ card: { title: "A", url: "https://example.com/a" } }).label, "AI news");
+});

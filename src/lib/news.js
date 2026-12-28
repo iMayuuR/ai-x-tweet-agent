@@ -1,3 +1,4 @@
+import { readFeedImage, readFeedSummary } from "./feedImage.js";
 import { fetchFresh, parseFeedDate, selectFreshItems } from "./freshness.js";
 import { getBreakoutSignals } from "./trending.js";
 
@@ -697,6 +698,8 @@ async function fetchCommunityRssToolSignals(signal) {
                             source,
                             timeAgo: timestamp ? getTimeAgo(timestamp) : "unknown",
                             timestamp,
+                            feedImage: readFeedImage(item),
+                            feedSummary: readFeedSummary(item),
                         };
                     })).slice(0, limit);
                 }
@@ -713,6 +716,8 @@ async function fetchCommunityRssToolSignals(signal) {
                         source,
                         timeAgo: timestamp ? getTimeAgo(timestamp) : "unknown",
                         timestamp,
+                        feedImage: readFeedImage(entry),
+                        feedSummary: readFeedSummary(entry),
                     };
                 })).slice(0, limit);
             } catch (error) {

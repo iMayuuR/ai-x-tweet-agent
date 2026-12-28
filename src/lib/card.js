@@ -10,6 +10,21 @@ const ACCENTS = ["#38bdf8", "#a78bfa", "#34d399", "#fb923c", "#f472b6", "#facc15
 
 const LOOKS = ["glow", "solid", "window"];
 
+const SITE_NAMES = {
+    "medium.com": "Medium",
+    "towardsdatascience.com": "Towards Data Science",
+    "dev.to": "DEV Community",
+    "reddit.com": "Reddit",
+    "news.ycombinator.com": "Hacker News",
+    "producthunt.com": "Product Hunt",
+    "huggingface.co": "Hugging Face",
+};
+
+/** Authors on Medium can have their own subdomain. */
+function getSiteName(host) {
+    return SITE_NAMES[host] || (host.endsWith(".medium.com") ? "Medium" : "AI news");
+}
+
 /** The card's font has no emoji. */
 function clean(value) {
     return String(value ?? "")
@@ -63,7 +78,7 @@ export function readCard(params) {
 
     return {
         title,
-        label: repo ? owner : "AI news",
+        label: repo ? owner : getSiteName(host),
         description: shorten(clean(params.get("description") || (repo ? params.get("title") : "")), MAX_DESCRIPTION_LENGTH)
             .replace(/^[\w.-]+\/[\w.-]+$/, ""), // A repo's own path adds nothing
         // A Google News link hides the real site.

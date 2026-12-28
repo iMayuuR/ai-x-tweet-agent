@@ -375,6 +375,8 @@ async function loadStories(recentTweets) {
             coverage: signal.coverage,
             note: signal.note,
             description: signal.description || "",
+            feedImage: signal.feedImage || null,
+            feedSummary: signal.feedSummary || "",
         }));
     if (!stories.length) {
         throw Object.assign(new Error("No new AI news found in the last 48 hours. Please try again later."), { status: 503 });
@@ -385,7 +387,7 @@ async function loadStories(recentTweets) {
 
 async function research(stories) {
     const [pages, checks] = await Promise.all([
-        Promise.all(stories.map((story) => researchStory(story.url))),
+        Promise.all(stories.map((story) => researchStory(story.url, { feedImage: story.feedImage }))),
         verifyStories(stories),
     ]);
     return stories.flatMap((story, index) => {
@@ -395,7 +397,7 @@ async function research(stories) {
         return [{
             ...story,
             ...page,
-            description: page.description || story.description,
+            description: page.description || story.description || story.feedSummary,
             stars: story.stars || check.github?.stars, // Repos found through the news have no count yet
             check,
         }];
