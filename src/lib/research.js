@@ -3,6 +3,8 @@
  * Everything here comes from the page, never from a model.
  */
 
+import { findMediumImage } from "./mediumFeed.js";
+
 const PAGE_TIMEOUT_MS = 5000;
 const IMAGE_TIMEOUT_MS = 2500;
 const MIN_IMAGE_WIDTH = 300;
@@ -50,17 +52,23 @@ export function isPublicUrl(value) {
     }
 }
 
-function readImage(meta, pageUrl) {
-    // Every Google News link has the same Google logo, not the story's picture.
-    if (new URL(pageUrl).hostname === "news.google.com") return null;
-    const image = meta["og:image:secure_url"] || meta["og:image"] || meta["twitter:image"];
-    if (!image) return null;
+function toHttps(image, pageUrl) {
+    if (!image || typeof image !== "string") return null;
     try {
         const url = new URL(image, pageUrl);
-        return url.protocol === "https:" ? url.href : null;
+        if (url.protocol === "http:") url.protocol = "https:"; // The app can only show https images
+        return url.protocol === "https:" && isPublicUrl(url.href) ? url.href : null;
     } catch {
         return null;
     }
+}
+
+/** The preview X and Threads will show for the link. */
+function readImage(meta, pageUrl) {
+    return toHttps(
+        meta["og:image:secure_url"] || meta["og:image"] || meta["og:image:url"] || meta["twitter:image"] || meta["twitter:image:src"],
+        pageUrl
+    );
 }
 
 /** False when the preview would be missing or tiny on X and Threads, so that the post gets a card instead. */
@@ -133,8 +141,9 @@ async function fetchReadme(url, timeoutMs) {
 
 /**
  * Returns page details, or null when the link is dead or not a public page.
- * `feedImage` is the picture from the story's feed. It stands in for the preview only when the page
- * refuses this server: people and X still see the page's own preview, which is mostly that picture.
+ * `imageUrl` is the link's own preview.
+ * `feedImage` is the picture from the story's feed. It counts as the preview only when the page
+ * refuses this server: people still see the page's own preview, which is mostly that picture.
  */
 export async function researchStory(url, { feedImage = null, timeoutMs = PAGE_TIMEOUT_MS } = {}) {
     if (!isPublicUrl(url)) return null;
@@ -143,13 +152,18 @@ export async function researchStory(url, { feedImage = null, timeoutMs = PAGE_TI
     return page && { ...page, details: readme || page.details };
 }
 
+async function checkImage(imageUrl, meta = {}) {
+    return imageUrl && isPublicUrl(imageUrl) && await isUsableImage(imageUrl, meta, IMAGE_TIMEOUT_MS) ? imageUrl : null;
+}
+
+async function describeUnreadablePage(url, feedImage, timeoutMs) {
+    const imageUrl = await checkImage(
+        feedImage || await findMediumImage(url, { timeoutMs, headers: { "User-Agent": USER_AGENT } })
+    );
+    return { description: "", details: "", imageUrl, handle: null };
+}
+
 async function fetchPage(url, feedImage, timeoutMs) {
-    const unreadable = async () => ({
-        description: "",
-        details: "",
-        imageUrl: feedImage && isPublicUrl(feedImage) && await isUsableImage(feedImage, {}, IMAGE_TIMEOUT_MS) ? feedImage : null,
-        handle: null,
-    });
     try {
         const response = await fetch(url, {
             headers: { "User-Agent": USER_AGENT, Accept: "text/html" },
@@ -158,19 +172,25 @@ async function fetchPage(url, feedImage, timeoutMs) {
         });
         if (DEAD_STATUSES.has(response.status)) return null;
         // Many sites block bots but work for people, so keep the story.
-        if (!response.ok || !response.headers.get("content-type")?.includes("html")) return unreadable();
+        if (!response.ok || !response.headers.get("content-type")?.includes("html")) {
+            await response.body?.cancel();
+            return describeUnreadablePage(url, feedImage, timeoutMs);
+        }
 
         const html = (await response.text()).slice(0, MAX_HTML_LENGTH);
         const meta = readMetaTags(html);
-        const imageUrl = readImage(meta, response.url || url);
+        const pageUrl = response.url || url;
+        // Every Google News link has the same Google logo, not the story's picture.
+        const isGoogleNews = new URL(pageUrl).hostname === "news.google.com";
+        const imageUrl = isGoogleNews ? null : await checkImage(readImage(meta, pageUrl), meta);
         return {
             description: (meta["og:description"] || meta.description || "").slice(0, 600),
             // GitHub's own page text is menus and buttons, so only its README counts.
             details: /^https?:\/\/(www\.)?github\.com\//i.test(url) ? "" : articleToText(html),
-            imageUrl: imageUrl && isPublicUrl(imageUrl) && await isUsableImage(imageUrl, meta, IMAGE_TIMEOUT_MS) ? imageUrl : null,
+            imageUrl,
             handle: readHandle(meta),
         };
     } catch {
-        return unreadable();
+        return describeUnreadablePage(url, feedImage, timeoutMs);
     }
 }

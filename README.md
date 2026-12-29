@@ -59,7 +59,7 @@ FastRouter's free models need a paid credit balance above $1 and allow 10 reques
 
 The agents get up to 165 seconds in the worst case, so the routes ask Vercel for 180 seconds. That needs Fluid compute, which is on by default.
 
-When a link has no preview image, the app draws a card from the story's title and facts. X and Threads links cannot carry an image, so attach the card with **Share with image** (phones), **Copy image** or **Save**.
+Every post gets its own image from `/api/card`: a **3D poster** with a short headline by the Writer, or for GitHub repos the top of the **README** in a window. Many sites, such as Medium, keep X from showing a link preview, so these come first and the link's own preview is a third choice. X and Threads links cannot carry an image, so attach it with **Share with image** (phones), **Copy image** or **Save**. The 3D scenes in `src/assets/scenes` are rendered by `scripts/render-scenes.py` with Blender.
 
 The app adds the link, image and account tag from the story itself, so a model cannot invent them. Posts that are too long or contain numbers missing from the source are dropped, so a batch can have fewer than 10. So are posts that claim you tested or used something.
 

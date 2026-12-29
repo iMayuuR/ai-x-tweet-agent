@@ -1,6 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  /* config options here */
+  // Files the card route reads from disk
+  outputFileTracingIncludes: { "/api/card": ["./src/assets/**/*"] },
 };
 
 export default nextConfig;

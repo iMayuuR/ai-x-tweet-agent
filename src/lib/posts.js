@@ -2,6 +2,7 @@
  * Turns the writer's answer into two finished posts for one story: a compact one for X and a
  * longer one for Threads. Pure functions: links, handles and checks come from the real story.
  */
+import { HEADLINE_LIMIT, SUBLINE_LIMIT } from "./card.js";
 import { pickHashtags, pickThreadsTopic } from "./hashtags.js";
 import { applyEmoji } from "./styles.js";
 import {
@@ -85,7 +86,17 @@ function findProblems({ text, post, story, minLength, maxLength, measure }) {
     return problems;
 }
 
-/** `item` is a model's answer: { x, threads, hashtags }. */
+/** Words for the picture. What is too long or has unknown numbers is left out, and the card uses the title. */
+function readPicture(item, story) {
+    const read = (value, maxLength) => {
+        const text = cleanText(value).replace(/\s+/g, " ").replace(/\.$/, "");
+        return text.length <= maxLength && !findInventedNumbers(text, story).length && !FAKE_EXPERIENCE_RE.test(text) ? text : "";
+    };
+    const headline = read(item?.headline, HEADLINE_LIMIT);
+    return { headline, subline: headline && read(item?.subline, SUBLINE_LIMIT) };
+}
+
+/** `item` is a model's answer: { x, threads, hashtags, headline, subline }. */
 export function buildDraft(item, story) {
     const hashtags = pickHashtags(item?.hashtags, story);
 
@@ -97,6 +108,7 @@ export function buildDraft(item, story) {
     return {
         story,
         hashtags,
+        picture: readPicture(item, story),
         x: {
             text: xText,
             post: xPost,
@@ -122,5 +134,7 @@ export function applyFix(draft, fix) {
         x: fix?.x || draft.x.text,
         threads: fix?.threads || draft.threads.text,
         hashtags: Array.isArray(fix?.hashtags) && fix.hashtags.length ? fix.hashtags : draft.hashtags,
+        headline: fix?.headline || draft.picture.headline,
+        subline: fix?.headline ? fix.subline : fix?.subline || draft.picture.subline,
     }, draft.story);
 }
