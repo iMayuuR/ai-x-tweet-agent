@@ -92,7 +92,7 @@ export default function TweetCard({
     const [postingToPlatform, setPostingToPlatform] = useState(null);
     const [version, setVersion] = useState("x");
     const [isPostOpen, setIsPostOpen] = useState(false); // Lets a done card show its post again
-    const [cardImage, setCardImage] = useState(null); // Set when the link has no preview of its own
+    const [cardImage, setCardImage] = useState(null); // The chosen image, null for the link's own preview
 
     const xText = removeBlankLines(typeof tweet === "string" ? tweet : tweet.text);
     // Older batches, and drafts that failed the checks, have no Threads post of their own.

@@ -114,3 +114,14 @@ test("README and article text keep the prose only", () => {
     const long = "This paragraph explains the launch in enough words to count as a real part of the article.";
     assert.equal(articleToText(`<nav><p>${long}</p></nav><p>Menu</p><p class="a">${long.replace("launch", "<b>launch</b>")}</p>`), long);
 });
+
+test("words for the picture are kept only when they fit and are true", () => {
+    const picture = (extra) => buildDraft({ ...ITEM, ...extra }, REPO).picture;
+    assert.deepEqual(picture({ headline: "Clean Downloads, Free.", subline: "sorted by a local model" }), { headline: "Clean Downloads, Free", subline: "sorted by a local model" });
+    assert.deepEqual(picture({ headline: "99x Faster Folders", subline: "a" }), { headline: "", subline: "" });
+    assert.equal(picture({ headline: "A headline that is far too long to fit" }).headline, "");
+    assert.deepEqual(picture({}), { headline: "", subline: "" });
+
+    const draft = buildDraft({ ...ITEM, headline: "Clean Downloads", subline: "by a local model" }, REPO);
+    assert.deepEqual(applyFix(draft, { x: ITEM.x }).picture, draft.picture);
+});

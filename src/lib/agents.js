@@ -1,11 +1,12 @@
 import { getLastDaysTweets, getRecentPosts, getRecentRunTweets } from "./cache.js";
+import { HEADLINE_LIMIT, SUBLINE_LIMIT } from "./card.js";
 import { MAX_HASHTAGS, countTopics } from "./hashtags.js";
 import { askModel, assertLLMConfigured } from "./llm.js";
 import { getTrendingNews } from "./news.js";
 import { THREADS_TEXT_LIMIT, X_TEXT_LIMIT, applyFix, buildDraft } from "./posts.js";
 import { researchStory } from "./research.js";
 import { THREADS_FORMATS, X_FORMATS, assignStyles, findStyleNotes, firstLine } from "./styles.js";
-import { verifyStories } from "./verify.js";
+import { getRepoName, verifyStories } from "./verify.js";
 
 /**
  * Four agents make a batch: the curator picks stories, the writer drafts a post for X and one for
@@ -141,9 +142,13 @@ const WRITING_RULES = [
     ...listFormats(THREADS_FORMATS),
     "",
     `hashtags: up to ${MAX_HASHTAGS - 2} that name this story, such as the product or its exact field. The app adds today's popular ones.`,
+    "",
+    "headline and subline: the words on the picture of both posts.",
+    `- headline: at most ${HEADLINE_LIMIT} characters, 2 to 4 words in title case that make people stop, such as 'Free Local Voice AI'. Name the thing or its benefit.`,
+    `- subline: at most ${SUBLINE_LIMIT} characters that finish the thought in plain words. Not a repeat of the headline.`,
 ].join("\n");
 
-const POST_FORMAT = '{"id":1,"x":"...","threads":"...","hashtags":["AIAgents","OpenSource"]}';
+const POST_FORMAT = '{"id":1,"x":"...","threads":"...","hashtags":["AIAgents","OpenSource"],"headline":"...","subline":"..."}';
 
 async function write(stories, recentPosts, callOptions) {
     const recentOpeners = recentPosts.slice(0, 20).map((post) => firstLine(post.threadsText || post.text));
@@ -181,7 +186,7 @@ const VERDICTS = new Set(["ok", "fix", "reject"]);
 const describeCheck = (story) => `CHECK ${JSON.stringify(story.check)}`;
 
 function describeDraft(draft) {
-    return `DRAFT ${JSON.stringify({ id: draft.story.id, x: draft.x.text, threads: draft.threads.text, hashtags: draft.hashtags })}`;
+    return `DRAFT ${JSON.stringify({ id: draft.story.id, x: draft.x.text, threads: draft.threads.text, hashtags: draft.hashtags, ...draft.picture })}`;
 }
 
 const CHECK_GUIDE = [
@@ -459,6 +464,10 @@ export async function generateTweets({ avoidTweets = [], onCall, onReview = () =
                 description: draft.story.description.slice(0, 200),
                 url: draft.story.url,
                 stars: draft.story.stars || null,
+                forks: draft.story.check?.github?.forks || null,
+                license: draft.story.check?.github?.license || null,
+                details: getRepoName(draft.story.url) ? (draft.story.details || "").slice(0, 600) : "", // From its README
+                ...draft.picture,
             },
         };
     });

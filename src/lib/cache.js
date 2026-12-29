@@ -32,7 +32,7 @@ function normalizeTweet(tweet) {
         postedTo: Array.isArray(tweet?.postedTo) ? tweet.postedTo : [],
         imageUrl: tweet?.imageUrl || null,
         style: tweet?.style || null, // Format of each post, so that later batches use other ones
-        card: tweet?.card || null, // Facts for the drawn card, used when the link has no image
+        card: tweet?.card || null, // Facts for the drawn card
     };
 }
 
